@@ -482,8 +482,11 @@ class StudioWindow(QMainWindow):
         self._theme_btn.clicked.connect(self.toggle_theme)
         bar.addWidget(self._theme_btn)
 
-        guide = QPushButton("Учебник")
-        guide.setProperty("tool", True)
+        guide = QPushButton("")
+        guide.setAccessibleName("Учебник")
+        guide.setProperty("compact", True)
+        guide.setFixedWidth(28)
+        guide.setIconSize(QSize(14, 14))
         guide.setToolTip("Открыть интерактивное руководство DECUI Studio (Ctrl+N — быстрый поиск по проекту)")
         guide.clicked.connect(self._open_guide)
         self._bind_icon(guide, "book")

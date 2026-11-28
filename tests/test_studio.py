@@ -914,12 +914,14 @@ def test_studio_field_order_follows_header_moves_and_survives_reload(tmp_path):
 
 
 def test_studio_object_editor_scrolls_on_small_screen():
+    from PySide6.QtGui import QFont
     from PySide6.QtWidgets import QApplication, QPushButton, QScrollArea
 
     from decui.studio import StudioWindow
 
     app = QApplication.instance() or QApplication([])
     window = StudioWindow()
+    window.setFont(QFont("DejaVu Sans", 9))
     window.project = goal_template()
     window._load_project()
     window.entities.setCurrentRow(1)
@@ -1070,7 +1072,7 @@ def test_studio_welcome_opens_example_and_local_guide(monkeypatch, tmp_path):
     assert not window.editor.isVisible()
     urls = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: not urls.append(url))
-    next(button for button in window.findChildren(QPushButton) if button.text() == "Учебник").click()
+    next(button for button in window.findChildren(QPushButton) if button.accessibleName() == "Учебник").click()
     next(button for button in window.findChildren(QPushButton) if button.text() == "Справка (оффлайн)").click()
     QTest.keyClick(window, Qt.Key.Key_F1)
     assert [Path(url.toLocalFile()) for url in urls] == [local_docs_path()] * 3

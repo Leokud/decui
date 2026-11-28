@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .entity import Entity
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 
 def local_docs_path() -> Path:
