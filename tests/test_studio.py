@@ -2354,3 +2354,67 @@ def test_resolve_studio_target_and_import_dir(tmp_path):
     window.saved = repr(window.project)
     window.close()
 
+
+def test_studio_improved_ux_context_bar_nav_panels_and_banner():
+    from PySide6.QtWidgets import QApplication
+
+    from decui.studio import StudioWindow
+    from decui.studio_project import purchase_prices_template
+
+    app = QApplication.instance() or QApplication([])
+    window = StudioWindow()
+    try:
+        window.project = purchase_prices_template()
+        window._load_project()
+
+        # Context bar reflects selected Catalog
+        window.entities.setCurrentRow(0)
+        assert window._ctx_kind_badge.text() == "Справочник"
+        assert window._ctx_title.text() == window.project.entities[0].label
+
+        # Context bar reflects Document and movement details
+        doc_idx = next(i for i, e in enumerate(window.project.entities) if e.kind == "Документ")
+        window.entities.setCurrentRow(doc_idx)
+        assert window._ctx_kind_badge.text() == "Документ"
+        assert "Движения позволяют" in window._movement_detail_label.text() or "Регистр:" in window._movement_detail_label.text()
+
+        # Master-detail summaries populated for reports, registers, seeds
+        assert window.report_list.count() >= 1
+        assert window.project.reports[0].title in window._report_detail_label.text()
+        assert window.register_list.count() >= 1
+        assert window.project.registers[0].name in window._register_detail_label.text()
+        assert window.seed_list.count() >= 1
+        assert window.project.initial_data[0].key in window._seed_detail_label.text()
+
+        # Sidebar project quick-jump buttons navigate and display counts
+        assert f"Отчёты ({len(window.project.reports)})" == window._nav_buttons["reports"].text()
+        window._nav_buttons["reports"].click()
+        assert window.tabs.tabText(window.tabs.currentIndex()) == "Отчёты"
+
+        # Toolbar undo/redo sync with history
+        assert not window._undo_btn.isEnabled()
+        window._add_preset_entity("task")
+        assert window._undo_btn.isEnabled()
+        window._undo_btn.click()
+        assert window._redo_btn.isEnabled()
+
+        # Form designer auto-mode banner toggles cleanly
+        window.tabs.setCurrentWidget(window.form_designer)
+        assert not window.form_designer.auto_banner.isHidden()
+        window.form_designer.enabled_check.setChecked(True)
+        assert window.form_designer.auto_banner.isHidden()
+        window.form_designer.enabled_check.setChecked(False)
+        assert not window.form_designer.auto_banner.isHidden()
+
+        # Bottom IDE panel collapse/expand toggle
+        assert not window.bottom_tabs.isHidden()
+        window._toggle_bottom_btn.click()
+        assert window.bottom_tabs.isHidden()
+        window._toggle_bottom_btn.click()
+        assert not window.bottom_tabs.isHidden()
+    finally:
+        window.saved = repr(window.project)
+        window._dirty = False
+        window.close()
+        app.processEvents()
+

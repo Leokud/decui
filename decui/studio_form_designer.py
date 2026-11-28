@@ -7,6 +7,7 @@ from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -420,10 +421,12 @@ class FormDesignerWidget(QWidget):
         # Top toolbar
         top = QHBoxLayout()
         self.enabled_check = QCheckBox("Использовать настраиваемую форму (__form__)")
+        self.enabled_check.setToolTip("Когда выключено, карточка строится автоматически по порядку полей объекта")
         self.enabled_check.toggled.connect(self._on_enabled_toggled)
         top.addWidget(self.enabled_check)
 
         self.preset_btn = QPushButton("Заполнить по шаблону ▾")
+        self.preset_btn.setToolTip("Создать готовый макет на основе полей и таблиц объекта")
         preset_menu = QMenu(self.preset_btn)
         preset_menu.addAction("Стандартная форма (поля и вкладки)", lambda: self._apply_preset("standard"))
         preset_menu.addAction("Двухколоночная шапка + вкладки таблиц", lambda: self._apply_preset("two_column"))
@@ -432,14 +435,38 @@ class FormDesignerWidget(QWidget):
         top.addWidget(self.preset_btn)
 
         self.sync_missing_btn = QPushButton("Добавить недостающие поля")
+        self.sync_missing_btn.setToolTip("Добавить в конец макета новые поля и таблицы, которых ещё нет на форме")
         self.sync_missing_btn.clicked.connect(self._add_missing_fields)
         top.addWidget(self.sync_missing_btn)
 
         top.addStretch()
         self.preview_btn = QPushButton("Предпросмотр в окне")
+        self.preview_btn.setToolTip("Открыть карточку в отдельном окне так, как её увидит пользователь")
         self.preview_btn.clicked.connect(self._open_window_preview)
         top.addWidget(self.preview_btn)
         root.addLayout(top)
+
+        self.auto_banner = QFrame()
+        self.auto_banner.setProperty("banner", True)
+        banner_layout = QHBoxLayout(self.auto_banner)
+        banner_layout.setContentsMargins(12, 8, 12, 8)
+        banner_text = QLabel(
+            "<b>Автоматический режим:</b> поля выводятся по порядку. "
+            "Чтобы сделать колонки, группы или свои вкладки, выберите стартовый макет:"
+        )
+        banner_text.setWordWrap(True)
+        banner_layout.addWidget(banner_text, 1)
+        for btn_lbl, preset_id in (
+            ("Стандартный макет", "standard"),
+            ("В 2 колонки", "two_column"),
+            ("Компактный", "compact"),
+        ):
+            quick_btn = QPushButton(btn_lbl)
+            quick_btn.setProperty("primary", preset_id == "two_column")
+            quick_btn.clicked.connect(lambda _c=False, p=preset_id: self._apply_preset(p))
+            banner_layout.addWidget(quick_btn)
+        self.auto_banner.setVisible(False)
+        root.addWidget(self.auto_banner)
 
         self.empty_hint = QLabel("Выберите справочник или документ слева, чтобы настроить его форму.")
         self.empty_hint.setStyleSheet("color: #566577; padding: 16px;")
@@ -452,25 +479,34 @@ class FormDesignerWidget(QWidget):
         palette_panel = QWidget()
         p_layout = QVBoxLayout(palette_panel)
         p_layout.setContentsMargins(0, 0, 0, 0)
-        p_layout.addWidget(QLabel("<b>Элементы формы</b>"))
+        pal_hdr = QLabel("Палитра элементов")
+        pal_hdr.setProperty("sectionTitle", True)
+        p_layout.addWidget(pal_hdr)
         containers_box = QGroupBox("Контейнеры и оформление")
         cb_layout = QVBoxLayout(containers_box)
         cb_layout.setSpacing(4)
-        for text, factory in (
-            ("+ Строка (горизонтально)", lambda: StudioFormNode("row")),
-            ("+ Колонка (внутри строки)", lambda: StudioFormNode("column")),
-            ("+ Группа (рамка)", lambda: StudioFormNode("group", title="Группа")),
-            ("+ Вкладки (Tabs)", lambda: StudioFormNode("tabs", children=[StudioFormNode("tab", title="Основное")])),
-            ("+ Вкладка (внутри Tabs)", lambda: StudioFormNode("tab", title="Вкладка")),
-            ("+ Текст / Заголовок", lambda: StudioFormNode("label", title="Пояснение", style="muted")),
-            ("+ Разделитель", lambda: StudioFormNode("divider")),
+        for text, tip, factory in (
+            ("+ Строка (горизонтально)", "Расположить поля или колонки рядом в одной строке", lambda: StudioFormNode("row")),
+            ("+ Колонка (внутри строки)", "Вертикальный столбец — удобно помещать внутрь «Строки»", lambda: StudioFormNode("column")),
+            ("+ Группа (рамка)", "Рамка с заголовком, может быть сворачиваемой", lambda: StudioFormNode("group", title="Группа")),
+            ("+ Вкладки (Tabs)", "Панель переключения вкладок с первой вкладкой «Основное»", lambda: StudioFormNode("tabs", children=[StudioFormNode("tab", title="Основное")])),
+            ("+ Вкладка (внутри Tabs)", "Добавить ещё одну вкладку в панель вкладок", lambda: StudioFormNode("tab", title="Вкладка")),
+            ("+ Текст / Заголовок", "Пояснение, предупреждение или подзаголовок", lambda: StudioFormNode("label", title="Пояснение", style="muted")),
+            ("+ Разделитель", "Горизонтальная разделительная линия", lambda: StudioFormNode("divider")),
         ):
             btn = QPushButton(text)
+            btn.setToolTip(tip)
             btn.clicked.connect(lambda _c=False, mk=factory: self._insert_node(mk()))
             cb_layout.addWidget(btn)
         p_layout.addWidget(containers_box)
 
-        p_layout.addWidget(QLabel("Поля и таблицы (двойной щелчок)"))
+        fields_hdr = QLabel("Поля, таблицы и кнопки")
+        fields_hdr.setProperty("sectionTitle", True)
+        p_layout.addWidget(fields_hdr)
+        fields_sub = QLabel("Двойной щелчок добавит элемент на форму (✓ — уже на форме):")
+        fields_sub.setWordWrap(True)
+        fields_sub.setProperty("muted", True)
+        p_layout.addWidget(fields_sub)
         self.palette_list = QListWidget()
         self.palette_list.itemDoubleClicked.connect(self._insert_from_palette)
         p_layout.addWidget(self.palette_list, 1)
@@ -484,35 +520,57 @@ class FormDesignerWidget(QWidget):
         tree_box = QWidget()
         t_layout = QVBoxLayout(tree_box)
         t_layout.setContentsMargins(0, 0, 0, 0)
-        t_layout.addWidget(QLabel("<b>Структура формы</b>"))
+        tree_hdr = QLabel("Структура формы")
+        tree_hdr.setProperty("sectionTitle", True)
+        t_layout.addWidget(tree_hdr)
+        tree_sub = QLabel("Выберите узел для правки свойств. ПКМ или кнопки ниже — порядок и вложенность.")
+        tree_sub.setWordWrap(True)
+        tree_sub.setProperty("muted", True)
+        t_layout.addWidget(tree_sub)
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._show_tree_context_menu)
         self.tree.currentItemChanged.connect(self._on_tree_selected)
         t_layout.addWidget(self.tree, 1)
 
+        del_sc = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.tree)
+        del_sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        del_sc.activated.connect(self._delete_selected)
+
         tree_btns = QHBoxLayout()
-        for lbl, slot in (
-            ("↑", lambda: self._move_selected(-1)),
-            ("↓", lambda: self._move_selected(1)),
-            ("Внутрь →", self._nest_into_previous),
-            ("← Вынести", self._unnest_selected),
-            ("Копия", self._duplicate_selected),
-            ("Удалить", self._delete_selected),
+        for lbl, tip, slot in (
+            ("↑", "Переместить элемент выше", lambda: self._move_selected(-1)),
+            ("↓", "Переместить элемент ниже", lambda: self._move_selected(1)),
+            ("Внутрь →", "Поместить элемент внутрь предыдущего контейнера (Строка, Группа, Вкладка)", self._nest_into_previous),
+            ("← Вынести", "Вынести элемент на один уровень вверх из контейнера", self._unnest_selected),
+            ("Копия", "Дублировать выбранный элемент", self._duplicate_selected),
+            ("Удалить", "Удалить выбранный элемент (Del)", self._delete_selected),
         ):
             b = QPushButton(lbl)
+            b.setToolTip(tip)
+            if lbl == "Удалить":
+                b.setProperty("danger", True)
             b.clicked.connect(slot)
             tree_btns.addWidget(b)
         t_layout.addLayout(tree_btns)
         center_split.addWidget(tree_box)
 
+        props_box = QWidget()
+        props_outer = QVBoxLayout(props_box)
+        props_outer.setContentsMargins(0, 4, 0, 0)
+        props_hdr = QLabel("Свойства выбранного элемента")
+        props_hdr.setProperty("sectionTitle", True)
+        props_outer.addWidget(props_hdr)
         props_scroll = QScrollArea()
         props_scroll.setWidgetResizable(True)
         self.props_panel = QWidget()
         self.props_form = QFormLayout(self.props_panel)
         self.props_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         props_scroll.setWidget(self.props_panel)
-        center_split.addWidget(props_scroll)
-        center_split.setSizes([280, 220])
+        props_outer.addWidget(props_scroll, 1)
+        center_split.addWidget(props_box)
+        center_split.setSizes([280, 230])
         self.workspace.addWidget(center_split)
 
         # Right pane: Preview + Form Code Editor
@@ -575,12 +633,14 @@ class FormDesignerWidget(QWidget):
             self.sync_missing_btn.setEnabled(has_ent)
             self.preview_btn.setEnabled(has_ent)
             if entity is None:
+                self.auto_banner.setVisible(False)
                 self.enabled_check.setChecked(False)
                 self.form_code_editor.setPlainText("")
                 self.tree.clear()
                 self.palette_list.clear()
                 return
             enabled = bool(entity.form and entity.form.enabled)
+            self.auto_banner.setVisible(not enabled)
             with QSignalBlocker(self.enabled_check):
                 self.enabled_check.setChecked(enabled)
             with QSignalBlocker(self.form_code_editor):
@@ -603,6 +663,7 @@ class FormDesignerWidget(QWidget):
                 self._entity.form.enabled = True
         elif self._entity.form is not None:
             self._entity.form.enabled = False
+        self.auto_banner.setVisible(not checked)
         self._refresh_palette()
         self._refresh_tree()
         self._refresh_preview()
@@ -613,6 +674,7 @@ class FormDesignerWidget(QWidget):
             return
         self.undo_requested.emit()
         self._entity.form = default_form_for_entity(self._entity, preset)
+        self.auto_banner.setVisible(False)
         with QSignalBlocker(self.enabled_check):
             self.enabled_check.setChecked(True)
         self._refresh_palette()
@@ -628,6 +690,7 @@ class FormDesignerWidget(QWidget):
             self._entity.form = default_form_for_entity(self._entity, "standard")
         cfg = self._entity.form
         cfg.enabled = True
+        self.auto_banner.setVisible(False)
         with QSignalBlocker(self.enabled_check):
             self.enabled_check.setChecked(True)
         placed_fields, placed_tables = self._placed_targets(cfg.items)
@@ -757,9 +820,24 @@ class FormDesignerWidget(QWidget):
             self._entity.form = StudioFormConfig(enabled=True, items=[])
         elif not self._entity.form.enabled:
             self._entity.form.enabled = True
+        self.auto_banner.setVisible(False)
         with QSignalBlocker(self.enabled_check):
             self.enabled_check.setChecked(True)
         return self._entity.form
+
+    def _show_tree_context_menu(self, pos) -> None:
+        if self._selected_node is None:
+            return
+        menu = QMenu(self.tree)
+        menu.addAction("Переместить выше", lambda: self._move_selected(-1))
+        menu.addAction("Переместить ниже", lambda: self._move_selected(1))
+        menu.addAction("Поместить внутрь предыдущего контейнера", self._nest_into_previous)
+        menu.addAction("Вынести на уровень выше", self._unnest_selected)
+        menu.addSeparator()
+        menu.addAction("Дублировать", self._duplicate_selected)
+        menu.addAction("Удалить", self._delete_selected)
+        menu.exec(self.tree.viewport().mapToGlobal(pos))
+        menu.deleteLater()
 
     def _current_container_list(self) -> tuple[list[StudioFormNode], int] | None:
         cfg = self._ensure_enabled_config()

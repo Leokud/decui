@@ -18,7 +18,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, QSignalBlocker, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence, QTextCursor
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QIcon, QKeySequence, QPainter, QPixmap, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -28,6 +28,9 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
+    QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -41,6 +44,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QStackedWidget,
@@ -139,6 +143,32 @@ def _inspect_db_accounts(path: Path) -> bool | None:
         return "_erp_accounts" in names
 
 
+def _kind_badge_icon(kind: str) -> QIcon:
+    """Create a crisp 18x18 rounded badge icon distinguishing Catalog vs Document."""
+    pm = QPixmap(18, 18)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    is_doc = kind == "Документ"
+    bg = QColor("#1e7a6d") if is_doc else QColor("#2563ae")
+    painter.setBrush(bg)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawRoundedRect(1, 1, 16, 16, 4, 4)
+    painter.setPen(QColor("#ffffff"))
+    painter.setFont(QFont("", 9, QFont.Weight.Bold))
+    painter.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "Д" if is_doc else "С")
+    painter.end()
+    return QIcon(pm)
+
+
+def _toolbar_divider() -> QFrame:
+    line = QFrame()
+    line.setProperty("divider", True)
+    line.setFixedWidth(1)
+    line.setFixedHeight(22)
+    return line
+
+
 def _field_summary(item: StudioField) -> str:
     """Short human-readable summary of field options for the object field table."""
     parts: list[str] = []
@@ -232,22 +262,63 @@ class StudioWindow(QMainWindow):
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(6)
         bar = QHBoxLayout()
+        bar.setSpacing(4)
         for title, tip, slot in (
-            ("Новый", "Создать пустой проект (Ctrl+N / Ctrl+Shift+A)", self.new_project),
-            ("Шаблоны", "Открыть готовый шаблон", self.choose_template),
-            ("Открыть", "Открыть проект (Ctrl+O)", self.open_project),
+            ("Новый", "Создать пустой проект (Ctrl+Shift+N)", self.new_project),
+            ("Шаблоны", "Открыть готовый пример приложения", self.choose_template),
+            ("Открыть", "Открыть файл проекта .decui.json (Ctrl+O)", self.open_project),
             ("Сохранить", "Сохранить проект (Ctrl+S)", self.save_project),
-            ("Проверить", "Проверить проект и схему БД (Ctrl+F9)", self.check),
-            ("Запустить", "Запустить приложение (Shift+F10)", self.preview),
         ):
             button = QPushButton(title)
+            button.setProperty("tool", True)
             button.setToolTip(tip)
-            button.setProperty("primary", title == "Запустить")
             button.clicked.connect(slot)
             bar.addWidget(button)
+
+        self._undo_btn = QPushButton("↶")
+        self._undo_btn.setProperty("compact", True)
+        self._undo_btn.setFixedWidth(28)
+        self._undo_btn.setToolTip("Отменить последнее изменение структуры")
+        self._undo_btn.setEnabled(False)
+        self._undo_btn.clicked.connect(self.undo)
+        bar.addWidget(self._undo_btn)
+
+        self._redo_btn = QPushButton("↷")
+        self._redo_btn.setProperty("compact", True)
+        self._redo_btn.setFixedWidth(28)
+        self._redo_btn.setToolTip("Повторить отменённое изменение структуры")
+        self._redo_btn.setEnabled(False)
+        self._redo_btn.clicked.connect(self.redo)
+        bar.addWidget(self._redo_btn)
+
+        bar.addWidget(_toolbar_divider())
+        check_btn = QPushButton("Проверить")
+        check_btn.setProperty("tool", True)
+        check_btn.setToolTip("Проверить код, ссылки и схему базы данных (Ctrl+F9)")
+        check_btn.clicked.connect(self.check)
+        bar.addWidget(check_btn)
+
+        run_btn = QPushButton("Запустить")
+        run_btn.setToolTip("Запустить предпросмотр приложения (Shift+F10 / F5)")
+        run_btn.setProperty("primary", True)
+        run_btn.clicked.connect(self.preview)
+        bar.addWidget(run_btn)
+
+        self._stop_btn = QPushButton("■")
+        self._stop_btn.setProperty("compact", True)
+        self._stop_btn.setFixedWidth(28)
+        self._stop_btn.setToolTip("Остановить запущенное приложение (Ctrl+F2)")
+        self._stop_btn.setProperty("danger", True)
+        self._stop_btn.setEnabled(False)
+        self._stop_btn.clicked.connect(self.process.terminate)
+        bar.addWidget(self._stop_btn)
+
         more = QPushButton("Действия")
+        more.setProperty("tool", True)
+        more.setToolTip("База данных, автотесты, импорт/экспорт и сборка .exe")
         actions_menu = QMenu(more)
         self._recent_menu = actions_menu.addMenu("Недавние проекты")
         self._refresh_recent_menu()
@@ -282,8 +353,18 @@ class StudioWindow(QMainWindow):
         actions_menu.addAction("Остановить (Ctrl+F2)", self.process.terminate)
         more.setMenu(actions_menu)
         bar.addWidget(more)
+
         bar.addStretch()
+        self._theme_btn = QPushButton("☀")
+        self._theme_btn.setProperty("compact", True)
+        self._theme_btn.setFixedWidth(30)
+        self._theme_btn.setToolTip("Переключить тему оформления (Ctrl+Alt+T)")
+        self._theme_btn.clicked.connect(self.toggle_theme)
+        bar.addWidget(self._theme_btn)
+
         guide = QPushButton("Учебник")
+        guide.setProperty("tool", True)
+        guide.setToolTip("Открыть интерактивное руководство DECUI Studio (Ctrl+N — быстрый поиск по проекту)")
         guide.clicked.connect(self._open_guide)
         bar.addWidget(guide)
         layout.addLayout(bar)
@@ -307,92 +388,215 @@ class StudioWindow(QMainWindow):
         self._shortcut("Проблемы LSP (Alt+6)", QKeySequence("Alt+6"), lambda: self.bottom_tabs.setCurrentWidget(self.problems_list))
         self._shortcut("Символы кода (Alt+7)", QKeySequence("Alt+7"), self._focus_symbols_tree)
 
+        self._main_vertical_splitter = QSplitter(Qt.Orientation.Vertical)
+        layout.addWidget(self._main_vertical_splitter, 1)
+
         splitter = QSplitter()
-        layout.addWidget(splitter, 1)
+        self._main_vertical_splitter.addWidget(splitter)
         sidebar = QWidget()
+        sidebar.setMinimumWidth(190)
         left = QVBoxLayout(sidebar)
-        header = QLabel("Объекты")
-        header.setProperty("heading", True)
+        left.setContentsMargins(0, 0, 4, 0)
+        left.setSpacing(6)
+        header = QLabel("Модель данных")
+        header.setProperty("sectionTitle", True)
         left.addWidget(header)
-        self.entity_filter = QLineEdit()
-        self.entity_filter.setPlaceholderText("Поиск объектов…")
-        self.entity_filter.setClearButtonEnabled(True)
-        self.entity_filter.textChanged.connect(lambda _text: self._refresh_entity_list())
-        left.addWidget(self.entity_filter)
-        self.entities = QListWidget()
-        self.entities.currentRowChanged.connect(self._select)
-        left.addWidget(self.entities)
-        controls = QHBoxLayout()
-        for label, slot in (("Добавить", self._add_entity), ("Удалить", self._remove_entity)):
-            button = QPushButton(label)
-            button.clicked.connect(slot)
-            controls.addWidget(button)
-        left.addLayout(controls)
-        order_controls = QHBoxLayout()
-        for label, slot in (
-            ("Копия", self._duplicate_entity),
-            ("Выше", lambda: self._move_entity(-1)),
-            ("Ниже", lambda: self._move_entity(1)),
-        ):
-            button = QPushButton(label)
-            button.clicked.connect(slot)
-            order_controls.addWidget(button)
-        left.addLayout(order_controls)
-        preset_btn = QPushButton("Добавить из заготовки")
+        side_hdr = QHBoxLayout()
+        side_hdr.setSpacing(4)
+        add_ent_top = QPushButton("+ Объект")
+        add_ent_top.setProperty("primary", True)
+        add_ent_top.setToolTip("Создать новый справочник или документ")
+        add_ent_top.clicked.connect(self._add_entity)
+        side_hdr.addWidget(add_ent_top)
+        preset_btn = QPushButton("Заготовки ▾")
+        preset_btn.setProperty("tool", True)
+        preset_btn.setToolTip("Быстро добавить типовой объект с готовыми полями")
         preset_menu = QMenu(preset_btn)
         preset_menu.addAction("Справочник «Товары»", lambda: self._add_preset_entity("product"))
         preset_menu.addAction("Справочник «Контрагенты»", lambda: self._add_preset_entity("partner"))
         preset_menu.addAction("Документ «Заказ» с позициями", lambda: self._add_preset_entity("order"))
         preset_menu.addAction("Справочник «Задачи со сроком»", lambda: self._add_preset_entity("task"))
         preset_btn.setMenu(preset_menu)
-        left.addWidget(preset_btn)
+        side_hdr.addWidget(preset_btn)
+        left.addLayout(side_hdr)
+
+        self.entity_filter = QLineEdit()
+        self.entity_filter.setPlaceholderText("Фильтр объектов…")
+        self.entity_filter.setClearButtonEnabled(True)
+        self.entity_filter.textChanged.connect(lambda _text: self._refresh_entity_list())
+        left.addWidget(self.entity_filter)
+
+        self.entities = QListWidget()
+        self.entities.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.entities.customContextMenuRequested.connect(self._show_entity_context_menu)
+        self.entities.currentRowChanged.connect(self._select)
+        left.addWidget(self.entities, 1)
+
+        ent_del_sc = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.entities)
+        ent_del_sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        ent_del_sc.activated.connect(self._remove_entity)
+
+        order_controls = QHBoxLayout()
+        order_controls.setSpacing(4)
+        for label, tip, slot in (
+            ("Копия", "Дублировать выбранный объект", self._duplicate_entity),
+            ("↑", "Переместить объект выше в списке", lambda: self._move_entity(-1)),
+            ("↓", "Переместить объект ниже в списке", lambda: self._move_entity(1)),
+            ("Удалить", "Удалить выбранный объект (Del)", self._remove_entity),
+        ):
+            button = QPushButton(label)
+            button.setToolTip(tip)
+            if label in ("↑", "↓"):
+                button.setProperty("compact", True)
+                button.setFixedWidth(30)
+            elif label == "Удалить":
+                button.setProperty("danger", True)
+            button.clicked.connect(slot)
+            order_controls.addWidget(button)
+        left.addLayout(order_controls)
+
+        proj_nav_box = QGroupBox("Разделы проекта")
+        proj_nav_layout = QGridLayout(proj_nav_box)
+        proj_nav_layout.setContentsMargins(8, 12, 8, 8)
+        proj_nav_layout.setSpacing(4)
+        self._nav_buttons: dict[str, QPushButton] = {}
+        nav_specs = (
+            ("app", "Настройки", "Общие настройки приложения и база (вкладка «Приложение»)", 0, 0),
+            ("reports", "Отчёты", "Список отчётов и диаграмм (вкладка «Отчёты»)", 0, 1),
+            ("registers", "Регистры", "Регистры накопления и сведений (вкладка «Регистры»)", 1, 0),
+            ("seeds", "Данные", "Начальные записи при первом запуске (вкладка «Начальные данные»)", 1, 1),
+            ("source", "Код app.py", "Сгенерированный код проекта (вкладка «Код проекта»)", 2, 0),
+            ("overview", "Обзор / ER", "Схема связей, статистика и диагностика (вкладка «Обзор»)", 2, 1),
+        )
+        for nav_key, nav_label, nav_tip, r_i, c_i in nav_specs:
+            nbtn = QPushButton(nav_label)
+            nbtn.setProperty("tool", True)
+            nbtn.setToolTip(nav_tip)
+            nbtn.clicked.connect(lambda _c=False, k=nav_key: self._jump_project_section(k))
+            proj_nav_layout.addWidget(nbtn, r_i, c_i)
+            self._nav_buttons[nav_key] = nbtn
+        left.addWidget(proj_nav_box)
         splitter.addWidget(sidebar)
 
         right_container = QWidget()
         right_layout = QVBoxLayout(right_container)
-        right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(4)
-        self._source_bar = QWidget()
+        right_layout.setContentsMargins(4, 0, 0, 0)
+        right_layout.setSpacing(6)
+
+        self._context_bar = QFrame()
+        self._context_bar.setProperty("panel", True)
+        ctx_layout = QHBoxLayout(self._context_bar)
+        ctx_layout.setContentsMargins(10, 6, 10, 6)
+        ctx_layout.setSpacing(8)
+        self._ctx_kind_badge = QLabel("Проект")
+        self._ctx_kind_badge.setProperty("badge", True)
+        ctx_layout.addWidget(self._ctx_kind_badge)
+        self._ctx_title = QLabel("Новый проект")
+        self._ctx_title.setProperty("sectionTitle", True)
+        self._ctx_title.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        ctx_layout.addWidget(self._ctx_title)
+        self._ctx_meta = QLabel("")
+        self._ctx_meta.setProperty("muted", True)
+        self._ctx_meta.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        ctx_layout.addWidget(self._ctx_meta, 1)
+        self._ctx_preview_btn = QPushButton("Предпросмотр")
+        self._ctx_preview_btn.setProperty("tool", True)
+        self._ctx_preview_btn.setToolTip("Открыть предпросмотр карточки объекта")
+        self._ctx_preview_btn.clicked.connect(self._preview_entity_form)
+        ctx_layout.addWidget(self._ctx_preview_btn)
+        self._ctx_form_btn = QPushButton("Форма →")
+        self._ctx_form_btn.setProperty("tool", True)
+        self._ctx_form_btn.setToolTip("Перейти в визуальный конструктор формы (Alt+2)")
+        self._ctx_form_btn.clicked.connect(lambda: self.tabs.setCurrentWidget(self.form_designer))
+        ctx_layout.addWidget(self._ctx_form_btn)
+        right_layout.addWidget(self._context_bar)
+
+        self._source_bar = QFrame()
+        self._source_bar.setProperty("banner", True)
         source_bar_layout = QHBoxLayout(self._source_bar)
-        source_bar_layout.setContentsMargins(4, 2, 4, 2)
+        source_bar_layout.setContentsMargins(10, 6, 10, 6)
         self.source_edit_check = QCheckBox("Редактировать app.py напрямую (LSP IDE)")
         self.source_edit_check.toggled.connect(self._toggle_source_edit_mode)
         source_bar_layout.addWidget(self.source_edit_check)
-        source_bar_layout.addStretch()
+        self._source_mode_hint = QLabel("Только чтение")
+        self._source_mode_hint.setWordWrap(True)
+        self._source_mode_hint.setProperty("muted", True)
+        source_bar_layout.addWidget(self._source_mode_hint, 1)
         self.source_apply_btn = QPushButton("Применить код в Studio")
         self.source_apply_btn.setProperty("primary", True)
         self.source_apply_btn.setEnabled(False)
         self.source_apply_btn.clicked.connect(self._apply_source_to_project)
         source_bar_layout.addWidget(self.source_apply_btn)
-        self.source_reset_btn = QPushButton("Обновить из конструктора")
+        self.source_reset_btn = QPushButton("Сбросить")
+        self.source_reset_btn.setToolTip("Обновить код из визуального конструктора")
         self.source_reset_btn.clicked.connect(self._reset_source_from_project)
         source_bar_layout.addWidget(self.source_reset_btn)
         self._source_bar.setVisible(False)
         right_layout.addWidget(self._source_bar)
+
         self.tabs = QTabWidget()
         right_layout.addWidget(self.tabs, 1)
         splitter.addWidget(right_container)
-        splitter.setSizes([255, 825])
+        splitter.setSizes([270, 820])
+
         page = QScrollArea()
         page.setWidgetResizable(True)
         self.tabs.addTab(page, "Объект")
         content = QWidget()
         page.setWidget(content)
         page_layout = QVBoxLayout(content)
-        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setContentsMargins(6, 6, 6, 6)
         self.welcome = self._welcome_panel()
         page_layout.addWidget(self.welcome)
         self.editor = QWidget()
         page_layout.addWidget(self.editor)
         editor = QVBoxLayout(self.editor)
-        form = QFormLayout()
+        editor.setContentsMargins(4, 4, 4, 4)
+        editor.setSpacing(10)
+
+        def _add_section_header(title: str) -> None:
+            sep = QFrame()
+            sep.setProperty("divider", True)
+            sep.setFixedHeight(1)
+            editor.addWidget(sep)
+            hdr = QLabel(title)
+            hdr.setProperty("sectionTitle", True)
+            editor.addWidget(hdr)
+
+        # Section 1: Basic properties
+        basic_hdr = QLabel("Основные свойства")
+        basic_hdr.setProperty("sectionTitle", True)
+        editor.addWidget(basic_hdr)
+        basic_form = QFormLayout()
         self.name, self.label = QLineEdit(), QLineEdit()
+        self.label.setPlaceholderText("Например: Товары или Заказы покупателей")
+        self.name.setPlaceholderText("Имя класса Python (латиницей, PascalCase)")
+        self.kind = QComboBox()
+        self.kind.addItems(ENTITY_TYPES)
+        self.kind.setToolTip("Справочник — список позиций/людей; Документ — операция с номером, датой и проведением")
         self.section = QComboBox()
         self.section.setEditable(True)
         self.section.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.section.setPlaceholderText("Например, Склад или Продажи/Заказы")
+        self.check_sequence = QCheckBox("Контроль хронологии проведения")
+        self.check_sequence.setToolTip("Запрещать проведение задним числом после более поздних проведённых документов (__sequence__ = True)")
+        self.owner_only = QCheckBox("Только владелец и администратор")
+        self.owner_only.setToolTip("Ограничить видимость и изменение записей только автором и администратором")
+
+        basic_form.addRow("Подпись (в меню)", self.label)
+        basic_form.addRow("Имя Python", self.name)
+        basic_form.addRow("Тип объекта", self.kind)
+        basic_form.addRow("Раздел меню", self.section)
+        basic_form.addRow("Доступ", self.owner_only)
+        basic_form.addRow("Последовательность", self.check_sequence)
+        editor.addLayout(basic_form)
+
+        # Section 2: Auto-numbering
+        _add_section_header("Автонумерация")
+        num_layout = QFormLayout()
         self.prefix, self.number_field = QLineEdit(), QLineEdit()
-        self.number_field.setPlaceholderText("number для документа, code для справочника")
+        self.prefix.setPlaceholderText("Например: INV или PRD")
+        self.number_field.setPlaceholderText("number (док.) / code (справ.)")
         self.numbering_pattern = QComboBox()
         self.numbering_pattern.setEditable(True)
         self.numbering_pattern.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -406,18 +610,42 @@ class StudioWindow(QMainWindow):
             self.numbering_pattern.currentTextChanged,
         ):
             signal.connect(self._update_numbering_sample)
-        self.check_sequence = QCheckBox("Контроль хронологии проведения")
-        self.check_sequence.setToolTip("Запрещать проведение задним числом после более поздних проведённых документов (__sequence__ = True)")
-        self.owner_only = QCheckBox("Только владелец и администратор")
-        self.kind = QComboBox()
-        self.kind.addItems(ENTITY_TYPES)
-        for title, value in (("Имя Python", self.name), ("Подпись", self.label),
-                             ("Тип", self.kind), ("Раздел меню", self.section),
-                             ("Префикс номера", self.prefix), ("Поле номера", self.number_field),
-                             ("Шаблон номера", self.numbering_pattern), ("", self.numbering_sample),
-                             ("Последовательность", self.check_sequence),
-                             ("Доступ к записям", self.owner_only)):
-            form.addRow(title, value)
+        num_pair = QHBoxLayout()
+        num_pair.addWidget(self.prefix, 1)
+        num_pair.addWidget(QLabel("Поле:"))
+        num_pair.addWidget(self.number_field, 1)
+        num_layout.addRow("Префикс", num_pair)
+        num_layout.addRow("Шаблон номера", self.numbering_pattern)
+        num_layout.addRow("", self.numbering_sample)
+        editor.addLayout(num_layout)
+
+        # Section 3: Quick actions for form, rules, permissions, list & print
+        _add_section_header("Поведение, интерфейс и права")
+        actions_grid = QGridLayout()
+        actions_grid.setSpacing(6)
+        self.permissions_button = QPushButton("Права по ролям…")
+        self.permissions_button.clicked.connect(self._edit_permissions)
+        self.print_button = QPushButton("Печатная форма…")
+        self.print_button.clicked.connect(self._edit_print_form)
+        self._list_columns_btn = QPushButton("Колонки списка…")
+        self._list_columns_btn.clicked.connect(self._edit_list_columns)
+        preview_form = QPushButton("Предпросмотр формы")
+        preview_form.clicked.connect(self._preview_entity_form)
+        self.rules_button = QPushButton("Расчёты и проверки…")
+        self.rules_button.clicked.connect(self._edit_rules)
+        self._commands_btn = QPushButton("Кнопки действий…")
+        self._commands_btn.clicked.connect(self._edit_commands)
+        for btn, r_i, c_i in (
+            (self._list_columns_btn, 0, 0),
+            (preview_form, 0, 1),
+            (self.rules_button, 1, 0),
+            (self._commands_btn, 1, 1),
+            (self.permissions_button, 2, 0),
+            (self.print_button, 2, 1),
+        ):
+            actions_grid.addWidget(btn, r_i, c_i)
+        editor.addLayout(actions_grid)
+
         self.label.textChanged.connect(self._on_entity_label_changed)
         self.name.textEdited.connect(self._stop_entity_auto_name)
         for text_edit in (self.name, self.label, self.prefix, self.number_field):
@@ -426,38 +654,33 @@ class StudioWindow(QMainWindow):
         self.numbering_pattern.currentTextChanged.connect(lambda _t: self._mark_dirty())
         self.check_sequence.toggled.connect(lambda _c: self._mark_dirty())
         self.owner_only.toggled.connect(lambda _c: self._mark_dirty())
-        self.permissions_button = QPushButton("Настроить права по ролям")
-        self.permissions_button.clicked.connect(self._edit_permissions)
-        form.addRow("Права", self.permissions_button)
-        self.print_button = QPushButton("Настроить печатную форму")
-        self.print_button.clicked.connect(self._edit_print_form)
         self.kind.currentTextChanged.connect(self._on_kind_changed)
         self.kind.currentTextChanged.connect(lambda _t: self._mark_dirty())
-        form.addRow("Печать", self.print_button)
-        list_columns = QPushButton("Настроить колонки списка")
-        list_columns.clicked.connect(self._edit_list_columns)
-        form.addRow("Список", list_columns)
-        preview_form = QPushButton("Предпросмотр формы")
-        preview_form.clicked.connect(self._preview_entity_form)
-        form.addRow("Форма", preview_form)
-        self.rules_button = QPushButton("Расчёты и проверки…")
-        self.rules_button.clicked.connect(self._edit_rules)
-        form.addRow("Правила", self.rules_button)
-        editor.addLayout(form)
+
+        # Section 4: Fields & table parts
+        _add_section_header("Поля и табличные части")
         tables = QHBoxLayout()
+        tables.setSpacing(4)
         self.table_part = QComboBox()
+        self.table_part.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.table_part.currentIndexChanged.connect(self._show_fields)
         tables.addWidget(self.table_part, 1)
-        for text, callback in (
-            ("Добавить таблицу", lambda: self._edit_table_part(None)),
-            ("Переименовать", self._rename_table_part),
-            ("Удалить таблицу", self._remove_table_part),
+        for text, tip, callback in (
+            ("+ Таблица", "Добавить табличную часть (строки документа)", lambda: self._edit_table_part(None)),
+            ("Изм.", "Переименовать выбранную таблицу или изменить вкладку", self._rename_table_part),
+            ("Удалить", "Удалить выбранную табличную часть", self._remove_table_part),
         ):
             button = QPushButton(text)
+            button.setProperty("tool", True)
+            button.setToolTip(tip)
+            if text == "Удалить":
+                button.setProperty("danger", True)
             button.clicked.connect(callback)
             tables.addWidget(button)
         editor.addLayout(tables)
+
         self.fields = QTableWidget(0, 5)
+        self.fields.setMinimumHeight(140)
         self.fields.setHorizontalHeaderLabels(["Имя", "Подпись", "Тип", "Обязательное", "Параметры"])
         self.fields.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         field_order = self.fields.verticalHeader()
@@ -466,27 +689,42 @@ class StudioWindow(QMainWindow):
         field_order.sectionMoved.connect(self._field_order_changed)
         self.fields.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.fields.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.fields.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.fields.customContextMenuRequested.connect(self._show_field_context_menu)
         self.fields.cellDoubleClicked.connect(lambda *_: self._edit_field())
         editor.addWidget(self.fields, 3)
+
         row = QHBoxLayout()
         for label, slot in (("Добавить", self._add_field), ("Изменить", self._edit_field),
                             ("Копия", self._duplicate_field), ("Удалить", self._remove_field)):
             button = QPushButton(label)
+            if label == "Добавить":
+                button.setProperty("primary", True)
+            elif label == "Удалить":
+                button.setProperty("danger", True)
             button.clicked.connect(slot)
             row.addWidget(button)
-        for label, offset in (("Выше", -1), ("Ниже", 1)):
+        for label, tip, offset in (("↑", "Поднять поле выше", -1), ("↓", "Опустить поле ниже", 1)):
             button = QPushButton(label)
+            button.setToolTip(tip)
+            button.setProperty("compact", True)
+            button.setFixedWidth(28)
             button.clicked.connect(lambda _checked=False, step=offset: self._move_selected_field(step))
             row.addWidget(button)
         row.addStretch()
         editor.addLayout(row)
+        fields_hint = QLabel("Двойной щелчок — изменить поле (перетащите № строки для порядка)")
+        fields_hint.setProperty("muted", True)
+        editor.addWidget(fields_hint)
+        _add_section_header("Логика объекта (методы Python)")
         self.code = PythonEditor()
-        self.code.setPlaceholderText("Методы класса, команды, обработчики сохранения. Вводите код без внешнего отступа.")
+        self.code.setPlaceholderText("Методы класса, команды, обработчики сохранения (before_save, on_validate). Вводите код без внешнего отступа.")
         self.code.textChanged.connect(self._mark_dirty)
         code_header = QHBoxLayout()
-        code_header.addWidget(QLabel("Код внутри класса"))
-        code_header.addStretch()
-        snippet_btn = QPushButton("Шаблон кода")
+        code_hint = QLabel("Ctrl+Space — подсказки, Ctrl+Q — справка")
+        code_hint.setProperty("muted", True)
+        code_header.addWidget(code_hint, 1)
+        snippet_btn = QPushButton("Шаблон кода ▾")
         snippet_btn.setMenu(self._snippet_menu(self.code, ENTITY_SNIPPETS))
         code_header.addWidget(snippet_btn)
         commands = QPushButton("Кнопки действий…")
@@ -495,12 +733,18 @@ class StudioWindow(QMainWindow):
         editor.addLayout(code_header)
         editor.addWidget(self.code, 2)
 
+        # Tab 1: Application settings (grouped into clear cards)
         settings_scroll = QScrollArea()
         settings_scroll.setWidgetResizable(True)
         settings = QWidget()
         settings_scroll.setWidget(settings)
         self.tabs.addTab(settings_scroll, "Приложение")
-        config = QFormLayout(settings)
+        settings_outer = QVBoxLayout(settings)
+        settings_outer.setContentsMargins(10, 10, 10, 10)
+        settings_outer.setSpacing(10)
+
+        app_main_box = QGroupBox("Основные параметры приложения")
+        app_main_form = QFormLayout(app_main_box)
         self.title = QLineEdit()
         self.app_id = QLineEdit()
         self.start_target = QComboBox()
@@ -513,6 +757,17 @@ class StudioWindow(QMainWindow):
         size_row.addWidget(QLabel("×"))
         size_row.addWidget(self.window_height)
         size_row.addStretch()
+        self.reminders_button = QPushButton("Напоминания о сроках…")
+        self.reminders_button.clicked.connect(self._edit_reminders)
+        app_main_form.addRow("Название окна", self.title)
+        app_main_form.addRow("Идентификатор", self.app_id)
+        app_main_form.addRow("Стартовый экран", self.start_target)
+        app_main_form.addRow("Размер окна", size_row)
+        app_main_form.addRow("Напоминания", self.reminders_button)
+        settings_outer.addWidget(app_main_box)
+
+        app_access_box = QGroupBox("Учётные записи и роли")
+        app_access_form = QFormLayout(app_access_box)
         self.local_accounts = QCheckBox("Требовать вход в приложение")
         self.preview_role = QComboBox()
         self.preview_role.setEditable(True)
@@ -522,6 +777,12 @@ class StudioWindow(QMainWindow):
         roles_overview_btn = QPushButton("Обзор ролей…")
         roles_overview_btn.clicked.connect(self._show_roles_overview)
         role_row.addWidget(roles_overview_btn)
+        app_access_form.addRow("Аутентификация", self.local_accounts)
+        app_access_form.addRow("Роль предпросмотра", role_row)
+        settings_outer.addWidget(app_access_box)
+
+        app_db_box = QGroupBox("База данных и миграция схемы")
+        app_db_form = QFormLayout(app_db_box)
         self.working_db = QLineEdit()
         self.working_db.setPlaceholderText("Авто (рядом с файлом проекта) или выберите .sqlite3")
         db_row = QHBoxLayout()
@@ -532,14 +793,41 @@ class StudioWindow(QMainWindow):
         db_inspect.clicked.connect(self.inspect_database)
         db_row.addWidget(db_pick)
         db_row.addWidget(db_inspect)
-        self.reminders_button = QPushButton("Напоминания о сроках…")
-        self.reminders_button.clicked.connect(self._edit_reminders)
+        mig_row = QHBoxLayout()
+        migrations = QPushButton("Переименовать колонки…")
+        migrations.clicked.connect(self._edit_column_renames)
+        table_migrations = QPushButton("Переименовать табличные части…")
+        table_migrations.clicked.connect(lambda: self._edit_column_renames(table_parts=True))
+        mig_row.addWidget(migrations)
+        mig_row.addWidget(table_migrations)
+        mig_row.addStretch()
+        app_db_form.addRow("Рабочая база", db_row)
+        app_db_form.addRow("Миграция", mig_row)
+        settings_outer.addWidget(app_db_box)
+
+        app_code_box = QGroupBox("Дополнительный код Python")
+        app_code_form = QFormLayout(app_code_box)
         self.imports = PythonEditor()
         self.imports.setMinimumHeight(80)
         self.imports.setPlaceholderText("Импорты и константы для объявлений объектов.")
         self.logic = PythonEditor()
         self.logic.setMinimumHeight(110)
         self.logic.setPlaceholderText("Отчёты, регистры и функции после объектов. configure_app(app) вызывается перед запуском.")
+        app_code_form.addRow("Код перед объектами", self.imports)
+        logic_box = QWidget()
+        logic_box_layout = QVBoxLayout(logic_box)
+        logic_box_layout.setContentsMargins(0, 0, 0, 0)
+        logic_header = QHBoxLayout()
+        logic_header.addStretch()
+        logic_snippets = QPushButton("Шаблон кода ▾")
+        logic_snippets.setMenu(self._snippet_menu(self.logic, LOGIC_SNIPPETS))
+        logic_header.addWidget(logic_snippets)
+        logic_box_layout.addLayout(logic_header)
+        logic_box_layout.addWidget(self.logic)
+        app_code_form.addRow("Код после объектов", logic_box)
+        settings_outer.addWidget(app_code_box)
+        settings_outer.addStretch()
+
         for edit in (self.title, self.app_id, self.working_db):
             edit.textChanged.connect(lambda _t: self._mark_dirty())
         self.local_accounts.toggled.connect(lambda _c: self._mark_dirty())
@@ -549,56 +837,55 @@ class StudioWindow(QMainWindow):
         self.window_height.valueChanged.connect(lambda _v: self._mark_dirty())
         self.imports.textChanged.connect(self._mark_dirty)
         self.logic.textChanged.connect(self._mark_dirty)
-        config.addRow("Название окна", self.title)
-        config.addRow("Идентификатор", self.app_id)
-        config.addRow("Стартовый экран", self.start_target)
-        config.addRow("Размер окна", size_row)
-        config.addRow("Учётные записи", self.local_accounts)
-        config.addRow("Роль предпросмотра", role_row)
-        config.addRow("Рабочая база", db_row)
-        config.addRow("Напоминания", self.reminders_button)
-        migrations = QPushButton("Переименовать колонки…")
-        migrations.clicked.connect(self._edit_column_renames)
-        config.addRow("Миграция базы", migrations)
-        table_migrations = QPushButton("Переименовать табличные части…")
-        table_migrations.clicked.connect(lambda: self._edit_column_renames(table_parts=True))
-        config.addRow("", table_migrations)
-        config.addRow("Код перед объектами", self.imports)
-        logic_box = QWidget()
-        logic_box_layout = QVBoxLayout(logic_box)
-        logic_box_layout.setContentsMargins(0, 0, 0, 0)
-        logic_header = QHBoxLayout()
-        logic_header.addStretch()
-        logic_snippets = QPushButton("Шаблон кода")
-        logic_snippets.setMenu(self._snippet_menu(self.logic, LOGIC_SNIPPETS))
-        logic_header.addWidget(logic_snippets)
-        logic_box_layout.addLayout(logic_header)
-        logic_box_layout.addWidget(self.logic)
-        config.addRow("Код после объектов", logic_box)
 
+        # Tab 2: Form Designer
         self.form_designer = FormDesignerWidget()
         self.form_designer.changed.connect(self._on_form_designer_changed)
         self.form_designer.undo_requested.connect(self._push_undo)
         self.tabs.addTab(self.form_designer, "Форма")
 
+        # Tab 3: Reports (Master-Detail)
         reports = QWidget()
         self.tabs.addTab(reports, "Отчёты")
         report_layout = QVBoxLayout(reports)
+        rep_banner = QFrame()
+        rep_banner.setProperty("banner", True)
+        rep_bl = QHBoxLayout(rep_banner)
+        rep_bl.setContentsMargins(10, 8, 10, 8)
+        rep_info = QLabel("Отчёты строятся по данным справочников, документов или регистров — с группировками, итогами и диаграммами.")
+        rep_info.setWordWrap(True)
+        rep_bl.addWidget(rep_info, 1)
+        add_rep_top = QPushButton("+ Добавить отчёт")
+        add_rep_top.setProperty("primary", True)
+        add_rep_top.clicked.connect(lambda: self._edit_report(-1))
+        rep_bl.addWidget(add_rep_top)
+        report_layout.addWidget(rep_banner)
+
+        rep_split = QSplitter()
+        report_layout.addWidget(rep_split, 1)
+        rep_left = QWidget()
+        rep_left_l = QVBoxLayout(rep_left)
+        rep_left_l.setContentsMargins(0, 0, 0, 0)
         self.report_list = QListWidget()
+        self.report_list.currentRowChanged.connect(lambda _r: self._refresh_report_details())
         self.report_list.itemDoubleClicked.connect(lambda _: self._edit_report(self.report_list.currentRow()))
-        report_layout.addWidget(self.report_list)
+        rep_left_l.addWidget(self.report_list, 1)
         report_actions = QHBoxLayout()
         for title, callback in (
-            ("Добавить отчёт", lambda: self._edit_report(-1)),
+            ("Добавить", lambda: self._edit_report(-1)),
             ("Изменить", lambda: self._edit_report(self.report_list.currentRow()) if self.report_list.currentRow() >= 0 else None),
             ("Предпросмотр", self._preview_selected_report),
             ("Удалить", self._remove_report),
         ):
             button = QPushButton(title)
+            if title == "Предпросмотр":
+                button.setProperty("primary", True)
+            elif title == "Удалить":
+                button.setProperty("danger", True)
             button.clicked.connect(callback)
             report_actions.addWidget(button)
         report_actions.addStretch()
-        report_layout.addLayout(report_actions)
+        rep_left_l.addLayout(report_actions)
         report_order = QHBoxLayout()
         for title, callback in (
             ("Копия", self._duplicate_report),
@@ -609,14 +896,46 @@ class StudioWindow(QMainWindow):
             button.clicked.connect(callback)
             report_order.addWidget(button)
         report_order.addStretch()
-        report_layout.addLayout(report_order)
+        rep_left_l.addLayout(report_order)
+        rep_split.addWidget(rep_left)
 
+        rep_detail = QGroupBox("Сводка выбранного отчёта")
+        rep_detail.setMinimumWidth(140)
+        rep_detail_l = QVBoxLayout(rep_detail)
+        self._report_detail_label = QLabel("Выберите отчёт в списке слева или создайте новый.")
+        self._report_detail_label.setWordWrap(True)
+        self._report_detail_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._report_detail_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        rep_detail_l.addWidget(self._report_detail_label, 1)
+        rep_split.addWidget(rep_detail)
+        rep_split.setSizes([380, 280])
+
+        # Tab 4: Registers (Master-Detail)
         registers = QWidget()
         self.tabs.addTab(registers, "Регистры")
         register_layout = QVBoxLayout(registers)
+        reg_banner = QFrame()
+        reg_banner.setProperty("banner", True)
+        reg_bl = QHBoxLayout(reg_banner)
+        reg_bl.setContentsMargins(10, 8, 10, 8)
+        reg_info = QLabel("<b>Накопление</b> — хранит остатки и обороты (склад, баланс). <b>Сведения</b> — историю значений на дату (прайс-листы, тарифы).")
+        reg_info.setWordWrap(True)
+        reg_bl.addWidget(reg_info, 1)
+        add_reg_top = QPushButton("+ Добавить регистр")
+        add_reg_top.setProperty("primary", True)
+        add_reg_top.clicked.connect(lambda: self._edit_register(-1))
+        reg_bl.addWidget(add_reg_top)
+        register_layout.addWidget(reg_banner)
+
+        reg_split = QSplitter()
+        register_layout.addWidget(reg_split, 1)
+        reg_left = QWidget()
+        reg_left_l = QVBoxLayout(reg_left)
+        reg_left_l.setContentsMargins(0, 0, 0, 0)
         self.register_list = QListWidget()
+        self.register_list.currentRowChanged.connect(lambda _r: self._refresh_register_details())
         self.register_list.itemDoubleClicked.connect(lambda _: self._edit_register(self.register_list.currentRow()))
-        register_layout.addWidget(self.register_list)
+        reg_left_l.addWidget(self.register_list, 1)
         register_actions = QHBoxLayout()
         for title, callback in (
             ("Добавить регистр", lambda: self._edit_register(-1)),
@@ -624,10 +943,12 @@ class StudioWindow(QMainWindow):
             ("Удалить", self._remove_register),
         ):
             button = QPushButton(title)
+            if title == "Удалить":
+                button.setProperty("danger", True)
             button.clicked.connect(callback)
             register_actions.addWidget(button)
         register_actions.addStretch()
-        register_layout.addLayout(register_actions)
+        reg_left_l.addLayout(register_actions)
         register_order = QHBoxLayout()
         for title, callback in (
             ("Копия", self._duplicate_register),
@@ -638,21 +959,54 @@ class StudioWindow(QMainWindow):
             button.clicked.connect(callback)
             register_order.addWidget(button)
         register_order.addStretch()
-        register_layout.addLayout(register_order)
+        reg_left_l.addLayout(register_order)
+        reg_split.addWidget(reg_left)
 
+        reg_detail = QGroupBox("Состав и связи регистра")
+        reg_detail.setMinimumWidth(140)
+        reg_detail_l = QVBoxLayout(reg_detail)
+        self._register_detail_label = QLabel("Выберите регистр в списке слева или создайте новый.")
+        self._register_detail_label.setWordWrap(True)
+        self._register_detail_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._register_detail_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        reg_detail_l.addWidget(self._register_detail_label, 1)
+        reg_split.addWidget(reg_detail)
+        reg_split.setSizes([360, 280])
+
+        # Tab 5: Movements (Document-scoped)
         movements = QWidget()
         self.tabs.addTab(movements, "Движения")
         movement_layout = QVBoxLayout(movements)
+        mov_banner = QFrame()
+        mov_banner.setProperty("banner", True)
+        mov_bl = QHBoxLayout(mov_banner)
+        mov_bl.setContentsMargins(10, 8, 10, 8)
         self.movement_hint = QLabel()
         self.movement_hint.setWordWrap(True)
-        movement_layout.addWidget(self.movement_hint)
+        mov_bl.addWidget(self.movement_hint, 1)
+        self._movement_jump_doc_btn = QPushButton("Перейти к документу")
+        self._movement_jump_doc_btn.clicked.connect(self._jump_to_first_document)
+        self._movement_jump_doc_btn.setVisible(False)
+        mov_bl.addWidget(self._movement_jump_doc_btn)
+        self._movement_create_reg_btn = QPushButton("Создать регистр…")
+        self._movement_create_reg_btn.clicked.connect(lambda: (self.tabs.setCurrentIndex(4), self._edit_register(-1)))
+        self._movement_create_reg_btn.setVisible(False)
+        mov_bl.addWidget(self._movement_create_reg_btn)
+        movement_layout.addWidget(mov_banner)
+
         self.movement_editor = QWidget()
         movement_layout.addWidget(self.movement_editor, 1)
         rules = QVBoxLayout(self.movement_editor)
         rules.setContentsMargins(0, 0, 0, 0)
+        mov_split = QSplitter()
+        rules.addWidget(mov_split, 1)
+        mov_left = QWidget()
+        mov_left_l = QVBoxLayout(mov_left)
+        mov_left_l.setContentsMargins(0, 0, 0, 0)
         self.movement_list = QListWidget()
+        self.movement_list.currentRowChanged.connect(lambda _r: self._refresh_movement_details())
         self.movement_list.itemDoubleClicked.connect(lambda _: self._edit_movement(self.movement_list.currentRow()))
-        rules.addWidget(self.movement_list)
+        mov_left_l.addWidget(self.movement_list, 1)
         actions = QHBoxLayout()
         for title, callback in (
             ("Добавить движение", lambda: self._edit_movement(-1)),
@@ -660,56 +1014,107 @@ class StudioWindow(QMainWindow):
             ("Удалить", self._remove_movement),
         ):
             button = QPushButton(title)
+            if title == "Добавить движение":
+                button.setProperty("primary", True)
+            elif title == "Удалить":
+                button.setProperty("danger", True)
             button.clicked.connect(callback)
             actions.addWidget(button)
         actions.addStretch()
-        rules.addLayout(actions)
+        mov_left_l.addLayout(actions)
+        mov_split.addWidget(mov_left)
 
+        mov_detail = QGroupBox("Сопоставление полей движения")
+        mov_detail.setMinimumWidth(140)
+        mov_detail_l = QVBoxLayout(mov_detail)
+        self._movement_detail_label = QLabel("Выберите правило движения для просмотра соответствия полей.")
+        self._movement_detail_label.setWordWrap(True)
+        self._movement_detail_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._movement_detail_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        mov_detail_l.addWidget(self._movement_detail_label, 1)
+        mov_split.addWidget(mov_detail)
+        mov_split.setSizes([360, 280])
+
+        # Tab 6: Workflow
         workflow = QWidget()
         self.tabs.addTab(workflow, "Согласование")
         route_layout = QVBoxLayout(workflow)
+        wf_banner = QFrame()
+        wf_banner.setProperty("banner", True)
+        wf_bl = QVBoxLayout(wf_banner)
+        wf_bl.setContentsMargins(10, 8, 10, 8)
         self.workflow_hint = QLabel()
         self.workflow_hint.setWordWrap(True)
-        route_layout.addWidget(self.workflow_hint)
+        wf_bl.addWidget(self.workflow_hint)
+        route_layout.addWidget(wf_banner)
         self.workflow_list = QListWidget()
+        self.workflow_list.itemDoubleClicked.connect(lambda _: self._edit_workflow())
         route_layout.addWidget(self.workflow_list, 1)
         route_actions = QHBoxLayout()
         self.workflow_edit = QPushButton("Настроить маршрут")
+        self.workflow_edit.setProperty("primary", True)
         self.workflow_edit.clicked.connect(self._edit_workflow)
         self.workflow_remove = QPushButton("Удалить маршрут")
+        self.workflow_remove.setProperty("danger", True)
         self.workflow_remove.clicked.connect(self._remove_workflow)
         route_actions.addWidget(self.workflow_edit)
         route_actions.addWidget(self.workflow_remove)
         route_actions.addStretch()
         route_layout.addLayout(route_actions)
 
+        # Tab 7: Initial Data (Master-Detail)
         initial_data = QWidget()
         self.tabs.addTab(initial_data, "Начальные данные")
         initial_layout = QVBoxLayout(initial_data)
-        note = QLabel("Записи загружаются один раз при первом запуске новой базы.")
+        seed_banner = QFrame()
+        seed_banner.setProperty("banner", True)
+        seed_bl = QHBoxLayout(seed_banner)
+        seed_bl.setContentsMargins(10, 8, 10, 8)
+        note = QLabel("Записи загружаются один раз при первом запуске новой базы (initial_data). Удобно для демо-данных и справочников.")
         note.setWordWrap(True)
-        initial_layout.addWidget(note)
+        seed_bl.addWidget(note, 1)
+        capture_btn = QPushButton("Загрузить из базы…")
+        capture_btn.clicked.connect(self._capture_seeds_from_db)
+        seed_bl.addWidget(capture_btn)
+        initial_layout.addWidget(seed_banner)
+
+        seed_split = QSplitter()
+        initial_layout.addWidget(seed_split, 1)
+        seed_left = QWidget()
+        seed_left_l = QVBoxLayout(seed_left)
+        seed_left_l.setContentsMargins(0, 0, 0, 0)
         self.seed_list = QListWidget()
+        self.seed_list.currentRowChanged.connect(lambda _r: self._refresh_seed_details())
         self.seed_list.itemDoubleClicked.connect(lambda _: self._edit_seed(self.seed_list.currentRow()))
-        initial_layout.addWidget(self.seed_list, 1)
+        seed_left_l.addWidget(self.seed_list, 1)
         seed_actions = QHBoxLayout()
         for title, callback in (
-            ("Добавить запись", lambda: self._edit_seed(-1)),
+            ("Добавить", lambda: self._edit_seed(-1)),
             ("Изменить", self._edit_selected_seed),
             ("Копия", self._duplicate_seed),
             ("Удалить", self._remove_seed),
         ):
             button = QPushButton(title)
+            if title == "Добавить":
+                button.setProperty("primary", True)
+            elif title == "Удалить":
+                button.setProperty("danger", True)
             button.clicked.connect(callback)
             seed_actions.addWidget(button)
         seed_actions.addStretch()
-        initial_layout.addLayout(seed_actions)
-        seed_import_row = QHBoxLayout()
-        capture_btn = QPushButton("Загрузить из базы…")
-        capture_btn.clicked.connect(self._capture_seeds_from_db)
-        seed_import_row.addWidget(capture_btn)
-        seed_import_row.addStretch()
-        initial_layout.addLayout(seed_import_row)
+        seed_left_l.addLayout(seed_actions)
+        seed_split.addWidget(seed_left)
+
+        seed_detail = QGroupBox("Содержимое записи")
+        seed_detail.setMinimumWidth(140)
+        seed_detail_l = QVBoxLayout(seed_detail)
+        self._seed_detail_label = QLabel("Выберите запись слева для просмотра значений полей.")
+        self._seed_detail_label.setWordWrap(True)
+        self._seed_detail_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._seed_detail_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        seed_detail_l.addWidget(self._seed_detail_label, 1)
+        seed_split.addWidget(seed_detail)
+        seed_split.setSizes([360, 280])
 
         self.source = PythonEditor()
         self.source.setReadOnly(True)
@@ -722,7 +1127,7 @@ class StudioWindow(QMainWindow):
         self.tabs.currentChanged.connect(self._tab_changed)
         self.console = QPlainTextEdit()
         self.console.setReadOnly(True)
-        self.console.setPlaceholderText("Результаты проверки и запуска")
+        self.console.setPlaceholderText("Результаты проверки, автотестов и запуска приложения")
         self.problems_list = QListWidget()
         self.problems_list.itemDoubleClicked.connect(self._jump_to_problem_item)
         self.symbols_tree = QTreeWidget()
@@ -730,33 +1135,47 @@ class StudioWindow(QMainWindow):
         self.symbols_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.symbols_tree.itemDoubleClicked.connect(self._jump_to_symbol_item)
 
+        bottom_panel = QWidget()
+        bottom_layout = QVBoxLayout(bottom_panel)
+        bottom_layout.setContentsMargins(0, 2, 0, 0)
+        bottom_layout.setSpacing(4)
         self.bottom_tabs = QTabWidget()
-        self.bottom_tabs.setMaximumHeight(135)
+        self.bottom_tabs.setMinimumHeight(95)
         self.bottom_tabs.addTab(self.console, "Журнал проекта")
         self.bottom_tabs.addTab(self.problems_list, "Проблемы (0)")
         self.bottom_tabs.addTab(self.symbols_tree, "Символы кода")
 
         output_bar = QHBoxLayout()
-        output_bar.addWidget(QLabel("Панель IDE и журнал"))
+        ide_panel_lbl = QLabel("Панель IDE и журнал")
+        ide_panel_lbl.setProperty("sectionTitle", True)
+        output_bar.addWidget(ide_panel_lbl)
         output_bar.addStretch()
         copy_code = QPushButton("Копировать код")
+        copy_code.setProperty("tool", True)
         copy_code.clicked.connect(self._copy_project_code)
         output_bar.addWidget(copy_code)
         clear_log = QPushButton("Очистить")
+        clear_log.setProperty("tool", True)
         clear_log.clicked.connect(self.console.clear)
         output_bar.addWidget(clear_log)
         self.diagnostic_button = QPushButton("К строке ошибки")
         self.diagnostic_button.setEnabled(False)
         self.diagnostic_button.clicked.connect(self._go_to_error)
         output_bar.addWidget(self.diagnostic_button)
-        layout.addLayout(output_bar)
-        layout.addWidget(self.bottom_tabs)
+        self._toggle_bottom_btn = QPushButton("Свернуть панель")
+        self._toggle_bottom_btn.setProperty("tool", True)
+        self._toggle_bottom_btn.clicked.connect(self._toggle_bottom_panel)
+        output_bar.addWidget(self._toggle_bottom_btn)
+        bottom_layout.addLayout(output_bar)
+        bottom_layout.addWidget(self.bottom_tabs, 1)
+        self._main_vertical_splitter.addWidget(bottom_panel)
+        self._main_vertical_splitter.setSizes([580, 145])
 
         self.cursor_status_label = QLabel("Стр 1, Кол 1")
         self.lsp_status_label = QLabel("LSP: отключён" if os.environ.get("DECUI_DISABLE_LSP") == "1" else "LSP: запуск…")
         self.statusBar().addPermanentWidget(self.cursor_status_label)
         self.statusBar().addPermanentWidget(self.lsp_status_label)
-        self.statusBar().showMessage("Добавьте объект и поля, чтобы запустить приложение.")
+        self.statusBar().showMessage("Выберите объект слева или откройте шаблон, затем нажмите «Запустить» (Shift+F10).")
 
         current_entity = lambda: (self.current.name if self.current is not None else "")
         self.code.bind_lsp(self._lsp_bridge, "Код объекта", current_entity, self._on_lsp_definition)
@@ -766,6 +1185,60 @@ class StudioWindow(QMainWindow):
         self.source.bind_lsp(self._lsp_bridge, "Код проекта", on_definition=self._on_lsp_definition)
         for ed in (self.code, self.form_designer.form_code_editor, self.imports, self.logic, self.source):
             ed.cursor_location_changed.connect(self._update_cursor_indicator)
+
+    def _toggle_bottom_panel(self) -> None:
+        collapsed = not self.bottom_tabs.isHidden()
+        self.bottom_tabs.setVisible(not collapsed)
+        self._toggle_bottom_btn.setText("Развернуть панель" if collapsed else "Свернуть панель")
+        if collapsed:
+            self._main_vertical_splitter.setSizes([720, 36])
+        else:
+            self._main_vertical_splitter.setSizes([580, 145])
+
+    def _jump_project_section(self, key: str) -> None:
+        mapping = {
+            "app": 1,
+            "reports": 3,
+            "registers": 4,
+            "seeds": 7,
+            "source": 8,
+            "overview": 9,
+        }
+        idx = mapping.get(key)
+        if idx is not None and 0 <= idx < self.tabs.count():
+            self.tabs.setCurrentIndex(idx)
+
+    def _jump_to_first_document(self) -> None:
+        doc_idx = next((i for i, e in enumerate(self.project.entities) if e.kind == "Документ"), -1)
+        if doc_idx >= 0:
+            self.entity_filter.clear()
+            self.entities.setCurrentRow(doc_idx)
+
+    def _show_entity_context_menu(self, pos) -> None:
+        menu = QMenu(self.entities)
+        menu.addAction("Добавить объект", self._add_entity)
+        if self.current is not None:
+            menu.addAction("Дублировать", self._duplicate_entity)
+            menu.addAction("Переместить выше", lambda: self._move_entity(-1))
+            menu.addAction("Переместить ниже", lambda: self._move_entity(1))
+            menu.addSeparator()
+            menu.addAction("Предпросмотр формы", self._preview_entity_form)
+            menu.addAction("Удалить", self._remove_entity)
+        menu.exec(self.entities.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+
+    def _show_field_context_menu(self, pos) -> None:
+        menu = QMenu(self.fields)
+        menu.addAction("Добавить поле", self._add_field)
+        if self.fields.currentRow() >= 0:
+            menu.addAction("Изменить", self._edit_field)
+            menu.addAction("Дублировать", self._duplicate_field)
+            menu.addAction("Поднять выше", lambda: self._move_selected_field(-1))
+            menu.addAction("Опустить ниже", lambda: self._move_selected_field(1))
+            menu.addSeparator()
+            menu.addAction("Удалить", self._remove_field)
+        menu.exec(self.fields.viewport().mapToGlobal(pos))
+        menu.deleteLater()
 
     def _snippet_menu(self, editor: PythonEditor, snippets: tuple[tuple[str, str], ...]) -> QMenu:
         menu = QMenu(self)
@@ -785,37 +1258,105 @@ class StudioWindow(QMainWindow):
     def _welcome_panel(self) -> QWidget:
         panel = QWidget()
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(24, 20, 24, 20)
-        title = QLabel("Первое приложение")
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(14)
+
+        hero = QFrame()
+        hero.setProperty("banner", True)
+        hero_l = QVBoxLayout(hero)
+        hero_l.setContentsMargins(16, 14, 16, 14)
+        hero_l.setSpacing(6)
+        title = QLabel("Добро пожаловать в DECUI Studio")
         title.setProperty("heading", True)
-        layout.addWidget(title)
+        hero_l.addWidget(title)
         description = QLabel(
-            "Откройте пример с готовыми заказами и товарами. Нажмите «Запустить», "
-            "откройте заказ и создайте накладную на его основании."
+            "Спроектируйте настольное учётное приложение без рутинного кода:\n"
+            "1. Создайте объекты (справочники и документы) и их поля.\n"
+            "2. Настройте форму, расчёты, регистры и отчёты с диаграммами.\n"
+            "3. Нажмите «▶ Запустить» (Shift+F10) для мгновенной проверки и работы с базой."
         )
         description.setWordWrap(True)
-        layout.addWidget(description)
-        template = QPushButton("Открыть пример «Заказы и накладные»")
-        template.setProperty("primary", True)
-        template.clicked.connect(lambda: self.load_template(order_invoice_template()))
-        layout.addWidget(template, alignment=Qt.AlignmentFlag.AlignLeft)
-        crm = QPushButton("Открыть пример «CRM и доставка»")
-        crm.clicked.connect(lambda: self.load_template(crm_delivery_template()))
-        layout.addWidget(crm, alignment=Qt.AlignmentFlag.AlignLeft)
-        purchases = QPushButton("Открыть пример «Закупки и прайс-листы»")
-        purchases.clicked.connect(lambda: self.load_template(purchase_prices_template()))
-        layout.addWidget(purchases, alignment=Qt.AlignmentFlag.AlignLeft)
-        open_btn = QPushButton("Открыть файл проекта…")
-        open_btn.clicked.connect(self.open_project)
-        layout.addWidget(open_btn, alignment=Qt.AlignmentFlag.AlignLeft)
-        import_btn = QPushButton("Импортировать из Python (app.py)…")
-        import_btn.clicked.connect(self.import_python)
-        layout.addWidget(import_btn, alignment=Qt.AlignmentFlag.AlignLeft)
-        new = QPushButton("Добавить свой объект")
+        hero_l.addWidget(description)
+
+        start_row = QHBoxLayout()
+        new = QPushButton("+ Создать свой объект")
+        new.setProperty("primary", True)
         new.clicked.connect(self._add_entity)
-        layout.addWidget(new, alignment=Qt.AlignmentFlag.AlignLeft)
+        start_row.addWidget(new)
+        open_btn = QPushButton("Открыть проект…")
+        open_btn.clicked.connect(self.open_project)
+        start_row.addWidget(open_btn)
+        import_btn = QPushButton("Импортировать app.py…")
+        import_btn.clicked.connect(self.import_python)
+        start_row.addWidget(import_btn)
+        start_row.addStretch()
+        hero_l.addLayout(start_row)
+        layout.addWidget(hero)
+
+        tpl_hdr = QLabel("Готовые примеры приложений (откройте любой и нажмите «Запустить»)")
+        tpl_hdr.setProperty("sectionTitle", True)
+        layout.addWidget(tpl_hdr)
+
+        tpl_grid = QGridLayout()
+        tpl_grid.setSpacing(10)
+        templates = (
+            (
+                "Открыть пример «Заказы и накладные»",
+                "Ввод накладной на основании заказа, перенос строк и движения склада",
+                order_invoice_template,
+                True,
+            ),
+            (
+                "Открыть пример «CRM и доставка»",
+                "Зависимые списки (choice_filter), условные поля и отчёт по строкам",
+                crm_delivery_template,
+                False,
+            ),
+            (
+                "Открыть пример «Закупки и прайс-листы»",
+                "Цены в регистре сведений, автоподстановка, расчёты и диаграмма",
+                purchase_prices_template,
+                False,
+            ),
+            (
+                "Открыть пример «Товары и накладные»",
+                "Приход и расход, регистр накопления Stock, остатки и печать",
+                invoice_template,
+                False,
+            ),
+            (
+                "Открыть пример «Согласование накладных»",
+                "Маршрут статусов Workflow, роли доступа и запрет проведения черновика",
+                approval_template,
+                False,
+            ),
+            (
+                "Открыть пример «Цели и задачи»",
+                "Простой старт: справочники с иерархией, сроки, напоминания и отчёт",
+                goal_template,
+                False,
+            ),
+        )
+        for idx, (btn_title, desc_text, factory, is_primary) in enumerate(templates):
+            card = QFrame()
+            card.setProperty("panel", True)
+            card_l = QVBoxLayout(card)
+            card_l.setContentsMargins(12, 10, 12, 10)
+            card_l.setSpacing(6)
+            btn = QPushButton(btn_title)
+            if is_primary:
+                btn.setProperty("primary", True)
+            btn.clicked.connect(lambda _c=False, fn=factory: self.load_template(fn()))
+            card_l.addWidget(btn)
+            sub = QLabel(desc_text)
+            sub.setWordWrap(True)
+            sub.setProperty("muted", True)
+            card_l.addWidget(sub)
+            tpl_grid.addWidget(card, idx // 2, idx % 2)
+        layout.addLayout(tpl_grid)
+
         self._welcome_recent_title = QLabel("Недавние проекты")
-        self._welcome_recent_title.setStyleSheet("font-weight: 600; margin-top: 12px;")
+        self._welcome_recent_title.setProperty("sectionTitle", True)
         self._welcome_recent_title.setVisible(False)
         layout.addWidget(self._welcome_recent_title)
         self._welcome_recent_box = QWidget()
@@ -854,6 +1395,13 @@ class StudioWindow(QMainWindow):
         if hasattr(self, "_theme_action"):
             next_label = "Светлая" if self._theme == "dark" else "PyCharm Dark"
             self._theme_action.setText(f"Переключить тему на {next_label} (Ctrl+Alt+T)")
+        if hasattr(self, "_theme_btn"):
+            self._theme_btn.setText("☀" if self._theme == "dark" else "🌙")
+            self._theme_btn.setToolTip(
+                "Переключить на светлую тему (Ctrl+Alt+T)"
+                if self._theme == "dark"
+                else "Переключить на тёмную тему PyCharm Dark (Ctrl+Alt+T)"
+            )
         if persist and not os.environ.get("PYTEST_CURRENT_TEST"):
             QSettings("DECUI", "Studio").setValue("ide_theme", self._theme)
 
@@ -970,6 +1518,11 @@ class StudioWindow(QMainWindow):
         self.print_button.setEnabled(is_doc)
         self.check_sequence.setEnabled(is_doc)
         self._update_numbering_sample()
+        if not self._loading and self.current is not None:
+            item = self.entities.currentItem()
+            if item is not None:
+                item.setIcon(_kind_badge_icon(value))
+            self._refresh_context_bar()
 
     def _update_numbering_sample(self) -> None:
         prefix = self.prefix.text().strip()
@@ -1115,9 +1668,73 @@ class StudioWindow(QMainWindow):
         entity = self.current
         if entity is None:
             self.rules_button.setText("Расчёты и проверки…")
+        else:
+            total = len(entity.calculations) + len(entity.validations)
+            self.rules_button.setText(f"Расчёты и проверки ({total})…" if total else "Расчёты и проверки…")
+        self._refresh_entity_action_labels()
+
+    def _refresh_entity_action_labels(self) -> None:
+        entity = self.current
+        if hasattr(self, "_commands_btn"):
+            cmd_n = len(entity.commands) if entity is not None else 0
+            self._commands_btn.setText(f"Кнопки действий ({cmd_n})…" if cmd_n else "Кнопки действий…")
+        if hasattr(self, "permissions_button"):
+            perm_n = len({r for roles in (entity.permissions or {}).values() for r in roles}) if entity is not None else 0
+            self.permissions_button.setText(f"Права по ролям ({perm_n})…" if perm_n else "Права по ролям…")
+        if hasattr(self, "print_button"):
+            has_print = entity is not None and entity.print_form is not None
+            self.print_button.setText("Печатная форма (настроена)…" if has_print else "Печатная форма…")
+        if hasattr(self, "_list_columns_btn"):
+            col_n = len(entity.list_columns) if entity is not None and entity.list_columns else 0
+            self._list_columns_btn.setText(f"Колонки списка ({col_n})…" if col_n else "Колонки списка…")
+        self._refresh_context_bar()
+        self._refresh_project_nav_badges()
+
+    def _refresh_context_bar(self) -> None:
+        if not hasattr(self, "_ctx_kind_badge"):
             return
-        total = len(entity.calculations) + len(entity.validations)
-        self.rules_button.setText(f"Расчёты и проверки ({total})…" if total else "Расчёты и проверки…")
+        ent = self.current
+        if ent is None:
+            self._ctx_kind_badge.setText("Проект")
+            self._ctx_kind_badge.setProperty("badgeKind", "cat")
+            self._ctx_title.setText(self.project.title or "Новый проект")
+            self._ctx_meta.setText(
+                f"Объектов: {len(self.project.entities)} · Отчётов: {len(self.project.reports)} · Регистров: {len(self.project.registers)}"
+            )
+            self._ctx_preview_btn.setEnabled(False)
+            self._ctx_form_btn.setEnabled(False)
+        else:
+            is_doc = ent.kind == "Документ"
+            self._ctx_kind_badge.setText(ent.kind)
+            self._ctx_kind_badge.setProperty("badgeKind", "doc" if is_doc else "cat")
+            self._ctx_title.setText(ent.label or ent.name or "Без названия")
+            meta_parts = [ent.name or "—", f"полей: {len(ent.fields)}"]
+            if ent.table_parts:
+                meta_parts.append(f"таблиц: {len(ent.table_parts)}")
+            if ent.section:
+                meta_parts.append(f"раздел: {ent.section}")
+            self._ctx_meta.setText(" · ".join(meta_parts))
+            self._ctx_preview_btn.setEnabled(True)
+            self._ctx_form_btn.setEnabled(True)
+        self._ctx_kind_badge.style().unpolish(self._ctx_kind_badge)
+        self._ctx_kind_badge.style().polish(self._ctx_kind_badge)
+
+    def _refresh_project_nav_badges(self) -> None:
+        if not hasattr(self, "_nav_buttons"):
+            return
+        rep_n = len(self.project.reports)
+        reg_n = len(self.project.registers)
+        seed_n = len(self.project.initial_data)
+        self._nav_buttons["reports"].setText(f"Отчёты ({rep_n})" if rep_n else "Отчёты")
+        self._nav_buttons["registers"].setText(f"Регистры ({reg_n})" if reg_n else "Регистры")
+        self._nav_buttons["seeds"].setText(f"Данные ({seed_n})" if seed_n else "Данные")
+        active_idx = self.tabs.currentIndex() if hasattr(self, "tabs") else -1
+        index_to_key = {1: "app", 3: "reports", 4: "registers", 7: "seeds", 8: "source", 9: "overview"}
+        active_key = index_to_key.get(active_idx)
+        for key, btn in self._nav_buttons.items():
+            btn.setProperty("navActive", key == active_key)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
 
     def _mark_dirty(self) -> None:
         if self._loading:
@@ -1127,10 +1744,16 @@ class StudioWindow(QMainWindow):
         self._lsp_bridge.schedule_sync()
 
     def _refresh_undo_actions(self) -> None:
+        can_undo = bool(self._undo_stack)
+        can_redo = bool(self._redo_stack)
         if hasattr(self, "_undo_action"):
-            self._undo_action.setEnabled(bool(self._undo_stack))
+            self._undo_action.setEnabled(can_undo)
         if hasattr(self, "_redo_action"):
-            self._redo_action.setEnabled(bool(self._redo_stack))
+            self._redo_action.setEnabled(can_redo)
+        if hasattr(self, "_undo_btn"):
+            self._undo_btn.setEnabled(can_undo)
+        if hasattr(self, "_redo_btn"):
+            self._redo_btn.setEnabled(can_redo)
 
     def _push_undo(self) -> None:
         if self._loading:
@@ -1393,6 +2016,8 @@ class StudioWindow(QMainWindow):
             0 if self.project.entities else -1,
         )
         self._refresh_entity_list(select_index=target_index)
+        self._refresh_context_bar()
+        self._refresh_project_nav_badges()
         self._sync_editor_completions()
         self._refresh_undo_actions()
         self._update_window_title()
@@ -1408,8 +2033,13 @@ class StudioWindow(QMainWindow):
         for idx, entity in enumerate(self.project.entities):
             if needle and needle not in f"{entity.label} {entity.name} {entity.section} {entity.kind}".casefold():
                 continue
-            item = QListWidgetItem(entity.label or "Без подписи")
+            item = QListWidgetItem(_kind_badge_icon(entity.kind), entity.label or "Без подписи")
             item.setData(Qt.ItemDataRole.UserRole, idx)
+            item.setToolTip(
+                f"{entity.kind}: {entity.name}\n"
+                f"Раздел меню: {entity.section or 'по умолчанию'}\n"
+                f"Полей: {len(entity.fields)} · Табличных частей: {len(entity.table_parts)}"
+            )
             self.entities.addItem(item)
             if idx == select_index:
                 selected_row = self.entities.count() - 1
@@ -1525,6 +2155,7 @@ class StudioWindow(QMainWindow):
         item = self.entities.currentItem()
         if item is not None:
             item.setText(label or "Без подписи")
+        self._refresh_context_bar()
 
     def _add_entity(self) -> None:
         self._push_undo()
@@ -1712,6 +2343,7 @@ class StudioWindow(QMainWindow):
                 parts.append(part)
             self._show_table_parts(index + 1)
             self._sync_editor_completions()
+            self._refresh_entity_action_labels()
             self._mark_dirty()
         dialog.deleteLater()
 
@@ -1728,6 +2360,7 @@ class StudioWindow(QMainWindow):
             self.current.table_parts.pop(index)
             self._show_table_parts()
             self._sync_editor_completions()
+            self._refresh_entity_action_labels()
             self._mark_dirty()
 
     def _show_fields(self) -> None:
@@ -1796,6 +2429,7 @@ class StudioWindow(QMainWindow):
             self._field_list().pop(row)
             self._show_fields()
             self._sync_editor_completions()
+            self._refresh_entity_action_labels()
             self._mark_dirty()
 
     @staticmethod
@@ -2021,9 +2655,40 @@ class StudioWindow(QMainWindow):
         body.addWidget(settings)
         inputs = QWidget()
         settings.setWidget(inputs)
-        form = QFormLayout(inputs)
+        inputs_vbox = QVBoxLayout(inputs)
+        inputs_vbox.setContentsMargins(6, 6, 6, 6)
+        inputs_vbox.setSpacing(8)
+
+        basic_box = QGroupBox("Основное")
+        basic_form = QFormLayout(basic_box)
+        basic_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+
+        type_box = QGroupBox("Параметры выбранного типа")
+        form = QFormLayout(type_box)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+
+        behavior_box = QGroupBox("Поведение и хранение")
+        behavior_form = QFormLayout(behavior_box)
+        behavior_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+
+        layout_box = QGroupBox("Форма и условия видимости")
+        layout_form = QFormLayout(layout_box)
+        layout_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+
+        roles_box = QGroupBox("Доступ по ролям")
+        roles_form = QFormLayout(roles_box)
+        roles_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+
+        inputs_vbox.addWidget(basic_box)
+        inputs_vbox.addWidget(type_box)
+        inputs_vbox.addWidget(behavior_box)
+        inputs_vbox.addWidget(layout_box)
+        inputs_vbox.addWidget(roles_box)
+        inputs_vbox.addStretch()
+
         name, label = QLineEdit(item.name), QLineEdit(item.label)
+        label.setPlaceholderText("Понятное название на русском (например, Цена)")
+        name.setPlaceholderText("Идентификатор Python (например, price)")
         name_auto = row is None and not item.name
 
         def sync_field_name(text: str) -> None:
@@ -2074,7 +2739,10 @@ class StudioWindow(QMainWindow):
         auto_fill = QComboBox()
         auto_fill.setEditable(True)
         auto_fill.setPlaceholderText("Не заполнять")
-        related, choices = QLineEdit(item.related_list), QLineEdit(item.choices)
+        related = QLineEdit(item.related_list)
+        related.setPlaceholderText("Название вкладки в карточке целевого объекта")
+        choices = QLineEdit(item.choices)
+        choices.setPlaceholderText("Например: Новая, В работе, Готово")
         multi_choice = QCheckBox("Разрешить выбор нескольких вариантов")
         multi_choice.setChecked(item.multi)
         choice_filter = QLineEdit(", ".join(f"{key}={value}" for key, value in item.choice_filter.items()))
@@ -2178,30 +2846,55 @@ class StudioWindow(QMainWindow):
         for option, value in ((read_only, item.read_only), (indexed, item.indexed),
                               (unique, item.unique), (cascade, item.cascade), (visible, item.visible)):
             option.setChecked(value)
-        for title, widget in (("Имя Python", name), ("Подпись", label), ("Тип", kind),
-                              ("Обязательное", required), ("Многострочное", multiline),
-                              ("Подсказка (placeholder)", placeholder),
-                              ("Макс. длина", max_length),
-                              ("Точность (Decimal)", precision), ("Знаков после запятой", scale),
-                              ("Валюта", currency), ("Минимум", min_value), ("Максимум", max_value),
-                              ("Объект ссылки", target), ("Поле представления", representation_field),
-                              ("Автоподстановка поля", auto_fill), ("Связанный список", related),
-                              ("Отбор вариантов ссылки", filter_row),
-                              ("Команда на исходной записи", create_from),
-                              ("Перенос из исходной записи", mapping), ("Перенос строк", table_mapping),
-                              ("Варианты через запятую", choices), ("", multi_choice),
-                              ("По умолчанию", default_row),
-                              ("Только чтение", read_only), ("Индекс", indexed), ("Уникальное", unique),
-                              ("Удалять вместе с целью ссылки", cascade), ("Показывать на форме", visible)):
+
+        for title, widget in (
+            ("Подпись", label),
+            ("Имя Python", name),
+            ("Тип", kind),
+            ("Обязательное", required),
+            ("По умолчанию", default_row),
+        ):
+            basic_form.addRow(title, widget)
+
+        for title, widget in (
+            ("Многострочное", multiline),
+            ("Подсказка (placeholder)", placeholder),
+            ("Макс. длина", max_length),
+            ("Точность (Decimal)", precision),
+            ("Знаков после запятой", scale),
+            ("Валюта", currency),
+            ("Минимум", min_value),
+            ("Максимум", max_value),
+            ("Объект ссылки", target),
+            ("Поле представления", representation_field),
+            ("Автоподстановка поля", auto_fill),
+            ("Связанный список", related),
+            ("Отбор вариантов ссылки", filter_row),
+            ("Команда на исходной записи", create_from),
+            ("Перенос из исходной записи", mapping),
+            ("Перенос строк", table_mapping),
+            ("Удалять вместе с целью ссылки", cascade),
+            ("Варианты через запятую", choices),
+            ("", multi_choice),
+        ):
             form.addRow(title, widget)
+
+        for title, widget in (
+            ("Только чтение", read_only),
+            ("Индекс (быстрый поиск)", indexed),
+            ("Уникальное значение", unique),
+            ("Показывать на форме", visible),
+        ):
+            behavior_form.addRow(title, widget)
+
         form_tab = QLineEdit(item.form_tab)
         form_tab.setObjectName("field_form_tab")
         form_tab.setPlaceholderText("Пусто — поле вне вкладок")
         form_group = QLineEdit(item.form_group)
         form_group.setPlaceholderText("Пусто — основная часть формы")
         if self.table_part.currentIndex() == 0:
-            form.addRow("Вкладка на форме", form_tab)
-            form.addRow("Группа на форме", form_group)
+            layout_form.addRow("Вкладка на форме", form_tab)
+            layout_form.addRow("Группа на форме", form_group)
         else:
             form_group.hide()
             form_tab.hide()
@@ -2244,9 +2937,9 @@ class StudioWindow(QMainWindow):
         refresh_visibility_values()
         visibility_value.setCurrentIndex(max(0, visibility_value.findData(item.visibility_value)))
         if has_preview:
-            form.addRow("Показывать по условию", visibility_field)
-            form.addRow("Когда значение равно", visibility_value)
-            form.addRow(required_when_visible)
+            layout_form.addRow("Показывать по условию", visibility_field)
+            layout_form.addRow("Когда значение равно", visibility_value)
+            layout_form.addRow(required_when_visible)
             visibility_field.setEnabled(not required.isChecked())
             required.toggled.connect(lambda checked: visibility_field.setEnabled(not checked))
             required.toggled.connect(refresh_visibility_values)
@@ -2254,12 +2947,14 @@ class StudioWindow(QMainWindow):
             visibility_field.hide()
             visibility_value.hide()
             required_when_visible.hide()
-        form.addRow(limit_read)
-        form.addRow("Роли для чтения", read_roles)
-        form.addRow(limit_write)
-        form.addRow("Роли через запятую", write_roles)
+            layout_box.hide()
+        roles_form.addRow(limit_read)
+        roles_form.addRow("Роли для чтения", read_roles)
+        roles_form.addRow(limit_write)
+        roles_form.addRow("Роли через запятую", write_roles)
 
         def update_options(field_kind: str) -> None:
+            type_box.setVisible(field_kind in ("String", "Integer", "Decimal", "Ref", "Choice"))
             form.setRowVisible(multiline, field_kind == "String")
             form.setRowVisible(placeholder, field_kind == "String")
             form.setRowVisible(max_length, field_kind == "String")
@@ -2443,15 +3138,57 @@ class StudioWindow(QMainWindow):
                 self._show_movements()
             self._show_fields()
             self._sync_editor_completions()
+            self._refresh_entity_action_labels()
             self._mark_dirty()
         dialog.deleteLater()
 
     def _show_reports(self) -> None:
+        cur_row = self.report_list.currentRow()
         self.report_list.clear()
         self.report_list.addItems([
             f"{report.title} ({report.section})" if report.section else report.title
             for report in self.project.reports
         ])
+        if self.project.reports:
+            self.report_list.setCurrentRow(min(max(0, cur_row), len(self.project.reports) - 1))
+        self._refresh_report_details()
+        self._refresh_project_nav_badges()
+
+    def _refresh_report_details(self) -> None:
+        if not hasattr(self, "_report_detail_label"):
+            return
+        row = self.report_list.currentRow()
+        if not (0 <= row < len(self.project.reports)):
+            self._report_detail_label.setText(
+                "Отчётов пока нет или отчёт не выбран.\n\nНажмите «+ Добавить отчёт» чтобы создать таблицу с фильтрами, группировкой и диаграммой."
+                if not self.project.reports
+                else "Выберите отчёт в списке слева для просмотра параметров."
+            )
+            return
+        rep = self.project.reports[row]
+        src_kind = "Регистр" if rep.source_kind == "register" else "Объект"
+        lines = [
+            f"<b>{rep.title}</b> (<code>{rep.name}</code>)",
+            f"<b>Источник:</b> {src_kind} · {rep.entity}" + (f" (таблица: {rep.table_part})" if rep.table_part else ""),
+            f"<b>Раздел меню:</b> {rep.section or 'Отчёты'}",
+            f"<b>Колонки ({len(rep.columns)}):</b> {', '.join(rep.columns) or '—'}",
+            f"<b>Группировка:</b> {', '.join(rep.group_by) or 'без группировки'}",
+            f"<b>Сортировка:</b> {rep.order_by or 'по умолчанию'}",
+        ]
+        flags = []
+        if rep.totals:
+            flags.append("общие итоги")
+        if rep.auto_run:
+            flags.append("автозапуск")
+        if rep.date_filter:
+            flags.append(f"фильтр по дате ({rep.date_filter})")
+        if rep.ref_filter:
+            flags.append(f"отбор по ссылке ({rep.ref_filter})")
+        if rep.chart_label and rep.chart_value:
+            flags.append(f"диаграмма ({rep.chart_label} → {rep.chart_value})")
+        if flags:
+            lines.append(f"<b>Опции:</b> {', '.join(flags)}")
+        self._report_detail_label.setText("<br>".join(lines))
 
     def _duplicate_report(self) -> None:
         row = self.report_list.currentRow()
@@ -2512,6 +3249,7 @@ class StudioWindow(QMainWindow):
             self._show_reports()
             self._refresh_app_pickers()
             self._sync_editor_completions()
+            self._refresh_entity_action_labels()
             self._mark_dirty()
 
     def _edit_report(self, row: int) -> None:
@@ -2735,6 +3473,7 @@ class StudioWindow(QMainWindow):
             self._show_reports()
             self._refresh_app_pickers()
             self._sync_editor_completions()
+            self._refresh_entity_action_labels()
             self._mark_dirty()
             dialog.accept()
 
@@ -2744,8 +3483,41 @@ class StudioWindow(QMainWindow):
         dialog.deleteLater()
 
     def _show_registers(self) -> None:
+        cur_row = self.register_list.currentRow()
         self.register_list.clear()
         self.register_list.addItems([f"{item.name} · {item.kind}" for item in self.project.registers])
+        if self.project.registers:
+            self.register_list.setCurrentRow(min(max(0, cur_row), len(self.project.registers) - 1))
+        self._refresh_register_details()
+        self._refresh_project_nav_badges()
+
+    def _refresh_register_details(self) -> None:
+        if not hasattr(self, "_register_detail_label"):
+            return
+        row = self.register_list.currentRow()
+        if not (0 <= row < len(self.project.registers)):
+            self._register_detail_label.setText(
+                "Регистров пока нет.\n\nСоздайте регистр накопления (остатки товаров/денег) или сведений (цены/тарифы на дату)."
+                if not self.project.registers
+                else "Выберите регистр в списке слева."
+            )
+            return
+        reg = self.project.registers[row]
+        dims = [f"{m.label} ({m.name}: {m.target or m.value_type})" for m in reg.members if m.kind == "Измерение"]
+        ress = [f"{m.label} ({m.name}: {m.target or m.value_type})" for m in reg.members if m.kind != "Измерение"]
+        writers = [
+            f"{ent.label} ({'Приход' if mv.income else 'Расход'})" if reg.kind == "Накопление" else ent.label
+            for ent in self.project.entities
+            for mv in ent.movements
+            if mv.register == reg.name
+        ]
+        lines = [
+            f"<b>{reg.name}</b> · {reg.kind}",
+            f"<b>Измерения (ключи):</b> {', '.join(dims) or '—'}",
+            f"<b>Ресурсы (значения):</b> {', '.join(ress) or '—'}",
+            f"<b>Движения из документов:</b> {', '.join(writers) or 'пока не настроены'}",
+        ]
+        self._register_detail_label.setText("<br><br>".join(lines))
 
     def _edit_selected_register(self) -> None:
         row = self.register_list.currentRow()
@@ -2962,6 +3734,7 @@ class StudioWindow(QMainWindow):
             self._show_registers()
             self._refresh_app_pickers()
             self._sync_editor_completions()
+            self._refresh_entity_action_labels()
             self._mark_dirty()
         dialog.deleteLater()
 
@@ -2969,10 +3742,26 @@ class StudioWindow(QMainWindow):
         self.movement_list.clear()
         document = self.current is not None and self.current.kind == "Документ"
         self.movement_editor.setEnabled(document)
+        has_docs = any(e.kind == "Документ" for e in self.project.entities)
+        if hasattr(self, "_movement_jump_doc_btn"):
+            self._movement_jump_doc_btn.setVisible(not document and has_docs)
+        if hasattr(self, "_movement_create_reg_btn"):
+            self._movement_create_reg_btn.setVisible(document and not self.project.registers)
         if not document or self.current is None:
-            self.movement_hint.setText("Выберите документ в списке объектов.")
+            self.movement_hint.setText(
+                "Движения настраиваются только для Документов. Выберите документ слева"
+                + (" или нажмите кнопку справа." if has_docs else " (или создайте документ в списке объектов).")
+            )
+            self._refresh_movement_details()
             return
-        self.movement_hint.setText(f"Движения при проведении: {self.current.label}")
+        if not self.project.registers:
+            self.movement_hint.setText(
+                f"Документ «{self.current.label}»: сначала создайте хотя бы один регистр на вкладке «Регистры»."
+            )
+        else:
+            self.movement_hint.setText(
+                f"При проведении документа «{self.current.label}» автоматически формируются записи в выбранные регистры:"
+            )
         registers = {item.name: item.kind for item in self.project.registers}
         self.movement_list.addItems([
             f"{rule.register} · {rule.table_part or 'Поля документа'} · "
@@ -2984,6 +3773,26 @@ class StudioWindow(QMainWindow):
             )
             for rule in self.current.movements
         ])
+        if self.current.movements:
+            self.movement_list.setCurrentRow(0)
+        self._refresh_movement_details()
+
+    def _refresh_movement_details(self) -> None:
+        if not hasattr(self, "_movement_detail_label"):
+            return
+        row = self.movement_list.currentRow()
+        if self.current is None or self.current.kind != "Документ" or not (0 <= row < len(self.current.movements)):
+            self._movement_detail_label.setText(
+                "Движения позволяют при проведении документа списывать/приходовать товары, учитывать балансы или записывать историю цен."
+            )
+            return
+        mv = self.current.movements[row]
+        pairs = [f"<code>{k}</code> ← <code>{v}</code>" for k, v in mv.mapping.items()]
+        self._movement_detail_label.setText(
+            f"<b>Регистр:</b> {mv.register}<br>"
+            f"<b>Источник:</b> {mv.table_part or 'Шапка документа'}<br>"
+            f"<b>Сопоставление полей:</b><br>" + ("<br>".join(pairs) if pairs else "—")
+        )
 
     def _edit_selected_movement(self) -> None:
         row = self.movement_list.currentRow()
@@ -3368,6 +4177,7 @@ class StudioWindow(QMainWindow):
                     first_body_line = prefix.count("\n") + 1
                 entity.code = prefix + f"def {name}(self) -> None:\n{body}\n"
             self._sync_editor_completions()
+            self._refresh_entity_action_labels()
             self._mark_dirty()
             dialog.accept()
 
@@ -3449,6 +4259,7 @@ class StudioWindow(QMainWindow):
             entity.list_columns = names if names != list(fields) else []
             key = sort.currentData()
             entity.list_order = ("-" if direction.currentIndex() else "") + key if key else ""
+            self._refresh_entity_action_labels()
             self._mark_dirty()
         dialog.deleteLater()
 
@@ -3512,6 +4323,7 @@ class StudioWindow(QMainWindow):
             if not enabled.isChecked():
                 self._push_undo()
                 entity.print_form = None
+                self._refresh_entity_action_labels()
                 self._mark_dirty()
                 dialog.accept()
                 return
@@ -3525,6 +4337,7 @@ class StudioWindow(QMainWindow):
                 return
             self._push_undo()
             entity.print_form = value
+            self._refresh_entity_action_labels()
             self._mark_dirty()
             dialog.accept()
 
@@ -3595,6 +4408,7 @@ class StudioWindow(QMainWindow):
             if not enabled.isChecked():
                 self._push_undo()
                 entity.permissions = None
+                self._refresh_entity_action_labels()
                 self._mark_dirty()
                 dialog.accept()
                 return
@@ -3608,6 +4422,7 @@ class StudioWindow(QMainWindow):
                       if table.item(row, column).checkState() == Qt.CheckState.Checked]
                 for column, (key, _) in enumerate(actions, 1)
             }
+            self._refresh_entity_action_labels()
             self._mark_dirty()
             dialog.accept()
 
@@ -3785,11 +4600,34 @@ class StudioWindow(QMainWindow):
         dialog.deleteLater()
 
     def _show_seeds(self) -> None:
+        cur_row = self.seed_list.currentRow()
         self.seed_list.clear()
         self.seed_list.addItems([
             f"{item.key} · {item.entity}" + (" · провести" if item.post else "")
             for item in self.project.initial_data
         ])
+        if self.project.initial_data:
+            self.seed_list.setCurrentRow(min(max(0, cur_row), len(self.project.initial_data) - 1))
+        self._refresh_seed_details()
+        self._refresh_project_nav_badges()
+
+    def _refresh_seed_details(self) -> None:
+        if not hasattr(self, "_seed_detail_label"):
+            return
+        row = self.seed_list.currentRow()
+        if not (0 <= row < len(self.project.initial_data)):
+            self._seed_detail_label.setText("Выберите запись слева или нажмите «Добавить запись» / «Загрузить из базы…».")
+            return
+        seed = self.project.initial_data[row]
+        vals = [f"<code>{k}</code> = {v}" for k, v in seed.values.items()]
+        tables_info = [f"<b>{part}</b>: {len(rows)} строк" for part, rows in seed.tables.items()]
+        lines = [
+            f"<b>Ключ:</b> <code>{seed.key}</code> · <b>Объект:</b> {seed.entity}" + (" (провести)" if seed.post else ""),
+            "<b>Поля:</b><br>" + ("<br>".join(vals) if vals else "значения по умолчанию"),
+        ]
+        if tables_info:
+            lines.append("<b>Таблицы:</b> " + ", ".join(tables_info))
+        self._seed_detail_label.setText("<br><br>".join(lines))
 
     def _edit_selected_seed(self) -> None:
         row = self.seed_list.currentRow()
@@ -4095,6 +4933,7 @@ class StudioWindow(QMainWindow):
         self._show_movements()
         self._refresh_app_pickers()
         self._sync_editor_completions()
+        self._refresh_project_nav_badges()
         widget = self.tabs.widget(index)
         if hasattr(self, "_source_bar"):
             self._source_bar.setVisible(widget is self.source)
@@ -4274,10 +5113,14 @@ class StudioWindow(QMainWindow):
                 self._error(exc)
             self._source_dirty = False
             self.source_apply_btn.setEnabled(False)
+            if hasattr(self, "_source_mode_hint"):
+                self._source_mode_hint.setText("Режим IDE: правки нужно применить кнопкой «Применить код в Studio»")
             self.statusBar().showMessage("Режим IDE для app.py: используйте Ctrl+Space, F12 и «Применить код в Studio».")
         else:
             self._source_dirty = False
             self.source_apply_btn.setEnabled(False)
+            if hasattr(self, "_source_mode_hint"):
+                self._source_mode_hint.setText("Только чтение — обновляется автоматически из конструкторов")
             self._reset_source_from_project()
         self._lsp_bridge.schedule_sync()
 
@@ -4714,6 +5557,8 @@ class StudioWindow(QMainWindow):
             "persistent": "Работа с постоянной базой", "test": "Автотест проекта",
             "backup": "Предпросмотр резервной копии", "migration": "Проверка миграции на копии",
         }[operation])
+        if hasattr(self, "_stop_btn"):
+            self._stop_btn.setEnabled(True)
         self.process.start(sys.executable, args)
 
     def _process_error(self, error: QProcess.ProcessError) -> None:
@@ -4753,6 +5598,8 @@ class StudioWindow(QMainWindow):
 
     def _cleanup_process(self) -> None:
         self._build_output = None
+        if hasattr(self, "_stop_btn"):
+            self._stop_btn.setEnabled(False)
         if self.preview_dir is not None:
             self.preview_dir.cleanup()
             self.preview_dir = None
