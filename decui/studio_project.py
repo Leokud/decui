@@ -27,6 +27,7 @@ AGGREGATE_TYPES = {
 }
 ALIGN_TYPES = {"": "Авто", "left": "Слева", "center": "По центру", "right": "Справа"}
 CURRENCY_PRESETS = ("", "RUB", "USD", "EUR", "₽", "$", "€")
+DESCRIPTION_FILENAME = "Описание проекта.txt"
 NUMBERING_PATTERNS = (
     "",
     "{seq:08d}",
@@ -110,7 +111,7 @@ def parse_studio_code(code: str, location: str, *, entity_name: str = "") -> ast
 def studio_command_methods(code: ast.Module) -> list[str]:
     """Find plain instance methods that a button can call without arguments."""
     reserved = {"before_save", "after_save", "before_delete", "after_delete",
-                "on_validate", "get_movements", "get_ledger_entries", "check_sequence"}
+                "on_validate", "get_movements", "get_ledger_entries", "validate_movements", "check_sequence"}
     methods = {}
     for node in code.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -172,6 +173,61 @@ def _target_field_names(target: StudioEntity) -> set[str]:
     return names
 
 
+def parse_choice_options(raw: str, *, strict_owner: str = "") -> list[tuple[str, str]]:
+    """Parse comma-separated Choice options supporting ``CODE: Label`` or plain ``Label``."""
+    pairs: list[tuple[str, str]] = []
+    codes: list[str] = []
+    for raw_opt in raw.split(","):
+        entry = raw_opt.strip()
+        if not entry:
+            continue
+        if ": " in entry:
+            code_part, _, label_part = entry.partition(": ")
+            code_s, label_s = code_part.strip(), label_part.strip()
+            if not code_s or not label_s:
+                if strict_owner:
+                    raise ValueError(f"{strict_owner}: проверьте пару «код: подпись» в «{entry}».")
+                continue
+            pairs.append((code_s, label_s))
+            codes.append(code_s)
+        else:
+            pairs.append((entry, entry))
+            codes.append(entry)
+    if strict_owner and (not codes or len(set(codes)) != len(codes)):
+        raise ValueError(f"{strict_owner}: укажите уникальные варианты через запятую.")
+    return pairs
+
+
+def _format_call(
+    prefix: str, args: list[str], *, indent: str = "    ", max_line: int = 100, inline_count: int = 0,
+) -> str:
+    """Format a Python call on one line when compact, or cleanly wrapped across lines."""
+    single = f"{prefix}({', '.join(args)})"
+    if len(indent) + len(single) <= max_line and "\n" not in single:
+        return single
+    inner_indent = indent + "    "
+    head = args[:inline_count] if inline_count and len(args) > inline_count else []
+    tail = args[len(head):]
+    if head and len(indent) + len(prefix) + 2 + sum(len(a) + 2 for a in head) <= max_line:
+        lines: list[str] = [f"{prefix}({', '.join(head)},"]
+    else:
+        lines = [f"{prefix}("]
+        tail = args
+    current = inner_indent
+    for idx, arg in enumerate(tail):
+        sep = ", " if current != inner_indent else ""
+        candidate = current + sep + arg
+        if current != inner_indent and len(candidate) + 1 > max_line:
+            lines.append(current + ",")
+            current = inner_indent + arg
+        else:
+            current = candidate
+        if idx == len(tail) - 1:
+            lines.append(current + ",")
+    lines.append(f"{indent})")
+    return "\n".join(lines)
+
+
 def field_source(
     item: StudioField,
     owner: str,
@@ -180,6 +236,7 @@ def field_source(
     *,
     entities: dict[str, StudioEntity] | None = None,
     siblings: list[StudioField] | None = None,
+    indent: str = "    ",
 ) -> str:
     if item.kind not in FIELD_TYPES or not item.label.strip():
         raise ValueError(f"{owner}.{item.name}: проверьте тип и подпись.")
@@ -286,24 +343,8 @@ def field_source(
         if item.currency.strip():
             args.append(f"currency={item.currency.strip()!r}")
     if item.kind == "Choice":
-        choice_pairs: list[tuple[str, str]] = []
-        choice_codes: list[str] = []
-        for raw_opt in item.choices.split(","):
-            entry = raw_opt.strip()
-            if not entry:
-                continue
-            if ": " in entry:
-                code_part, _, label_part = entry.partition(": ")
-                code_s, label_s = code_part.strip(), label_part.strip()
-                if not code_s or not label_s:
-                    raise ValueError(f"{owner}.{item.name}: проверьте пару «код: подпись» в «{entry}».")
-                choice_pairs.append((code_s, label_s))
-                choice_codes.append(code_s)
-            else:
-                choice_pairs.append((entry, entry))
-                choice_codes.append(entry)
-        if not choice_codes or len(set(choice_codes)) != len(choice_codes):
-            raise ValueError(f"{owner}.{item.name}: укажите уникальные варианты через запятую.")
+        choice_pairs = parse_choice_options(item.choices, strict_owner=f"{owner}.{item.name}")
+        choice_codes = [code_s for code_s, _ in choice_pairs]
         if item.default:
             chosen = [p.strip() for p in item.default.split("|") if p.strip()] if item.multi else [item.default]
             if not chosen or not set(chosen).issubset(choice_codes):
@@ -357,7 +398,8 @@ def field_source(
                 raise ValueError(f"{owner}.{item.name}: проверьте тип значения по умолчанию.")
         if default is not None:
             args.append(f"default={default!r}")
-    return f"{item.name}: {item.kind} = {item.kind}({', '.join(args)})"
+    inline = 2 if item.kind == "Ref" else 1
+    return _format_call(f"{item.name}: {item.kind} = {item.kind}", args, indent=indent, inline_count=inline)
 
 
 @dataclass
@@ -394,12 +436,14 @@ class StudioCalculation:
 
 @dataclass
 class StudioValidation:
-    kind: str = "require_rows"  # "require_rows" | "unique_rows" | "compare"
+    kind: str = "require_rows"  # "require_rows" | "unique_rows" | "compare" | "overlap" | "balance"
     target: str = ""
     column: str = ""
     operator: str = ">="
     other: str = ""
     message: str = ""
+    register: str = ""
+    resource: str = ""
 
 
 @dataclass
@@ -432,6 +476,15 @@ class StudioWorkflow:
 
     def source(self) -> list[str]:
         self.validate()
+        transition_lines: list[str] = []
+        for item in self.transitions:
+            t_args = [repr(item.label), repr(item.source), repr(item.target)]
+            if item.roles:
+                t_args.append(f"roles={tuple(item.roles)!r}")
+            if item.assigned_only:
+                t_args.append("assigned_only=True")
+            transition_lines.append(f"            Transition({', '.join(t_args)}),")
+        post_line = [f"        post_states={tuple(self.post_states)!r},"] if self.post_states else []
         return [
             f"    {self.field_name}: Choice = Choice(",
             f"        'Статус согласования', choices={[(state, state) for state in self.states]!r},",
@@ -440,10 +493,9 @@ class StudioWorkflow:
             "    __workflow__ = Workflow(",
             f"        {self.field_name!r}, {self.initial!r}, {tuple(self.states)!r},",
             "        (",
-            *(f"            Transition({item.label!r}, {item.source!r}, {item.target!r}, roles={tuple(item.roles)!r}, assigned_only={item.assigned_only!r}),"
-              for item in self.transitions),
+            *transition_lines,
             "        ),",
-            f"        post_states={tuple(self.post_states)!r},",
+            *post_line,
             "    )",
         ]
 
@@ -468,6 +520,10 @@ class StudioPrintForm:
         for part, columns in self.tables.items():
             if not columns or part not in parts or not set(columns) <= parts[part]:
                 raise ValueError(f"{self.title}: проверьте колонки табличной части «{part}».")
+        if not self.tables:
+            return [
+                f"    __print_form__ = PrintForm({self.title!r}, fields={tuple(self.fields)!r})",
+            ]
         return [
             "    __print_form__ = PrintForm(",
             f"        {self.title!r}, fields={tuple(self.fields)!r},",
@@ -1098,6 +1154,29 @@ def movement_source(entity: StudioEntity, registers: dict[str, StudioRegister]) 
     return lines
 
 
+def movement_validation_source(
+    entity: StudioEntity, registers: dict[str, StudioRegister], imports: set[str],
+) -> list[str]:
+    rules = [rule for rule in entity.validations if rule.kind == "balance"]
+    if not rules:
+        return []
+    imports.update(("Database", "Movement", "ensure_movement_balances"))
+    lines = ["", "    def validate_movements(self, db: Database, movements: list[Movement]) -> None:"]
+    for rule in rules:
+        register = registers.get(rule.register)
+        if (
+            entity.kind != "Документ" or register is None or register.kind != "Накопление"
+            or not any(m.name == rule.resource and m.kind == "Ресурс" for m in register.members)
+            or not any(m.register == rule.register and not m.income and rule.resource in m.mapping
+                       for m in entity.movements)
+        ):
+            raise ValueError(f"{entity.label}: для контроля остатков выберите ресурс расходного движения.")
+        lines.append(
+            f"        ensure_movement_balances(db, movements, {register.name}, {rule.resource!r}, message={rule.message!r})"
+        )
+    return lines
+
+
 def register_report_columns(register: StudioRegister) -> list[StudioRegisterMember]:
     if register.kind == "Сведения":
         return [StudioRegisterMember("period", "Дата записи", "Системное поле", "Дата"), *register.members]
@@ -1348,7 +1427,7 @@ def entity_report_source(
         if choice_param_field.kind == "Boolean":
             choices_pairs = [("True", "Да"), ("False", "Нет")]
         else:
-            choices_pairs = [(v.strip(), v.strip()) for v in choice_param_field.choices.split(",") if v.strip()]
+            choices_pairs = parse_choice_options(choice_param_field.choices)
         lines.append(f"    filter_choice = ChoiceParam({choice_param_field.label!r}, {choices_pairs!r})")
     if text_param_field is not None:
         imports.add("StringParam")
@@ -1564,7 +1643,20 @@ def calculations_and_validations_source(
     # 1. Validations
     for idx, rule in enumerate(entity.validations):
         msg = rule.message.strip()
-        if rule.kind == "require_rows":
+        if rule.kind == "balance":
+            continue
+        if rule.kind == "overlap":
+            key, start, end = (header_fields.get(name) for name in (rule.target, rule.column, rule.other))
+            if (
+                key is None or start is None or end is None or rule.column == rule.other
+                or key.name in (start.name, end.name)
+                or start.kind not in ("Date", "DateTime", "Time") or end.kind != start.kind
+            ):
+                raise ValueError(f"{entity.label}: выберите ключ и два разных поля даты или времени одного типа.")
+            before_body.append(
+                f"        db.ensure_no_overlap(self, {key.name!r}, {start.name!r}, {end.name!r}, message={msg!r})"
+            )
+        elif rule.kind == "require_rows":
             if rule.target not in part_fields:
                 raise ValueError(f"{entity.label}: табличная часть «{rule.target}» не найдена в проверке.")
             err = msg or f"Добавьте хотя бы одну строку в «{part_labels[rule.target]}»."
@@ -1703,8 +1795,8 @@ def calculations_and_validations_source(
             dim_members = {m.name: m for m in reg.members if m.kind == "Измерение"}
             if set(calc.dimension_map) - dim_members.keys():
                 raise ValueError(f"{entity.label}: обновите сопоставление измерений для «{reg.name}».")
-            dim_pairs: list[str] = []
             req_checks: list[str] = []
+            kw_parts: list[str] = []
             for d_name, d_member in dim_members.items():
                 src = calc.dimension_map.get(d_name, "")
                 if not src and not d_member.required:
@@ -1716,9 +1808,10 @@ def calculations_and_validations_source(
                 src_cont = "row" if origin == "row" else "self._data"
                 expr = f"{src_cont}.get({f_name!r})"
                 if d_member.value_type == "Дата" and col_def.kind == "DateTime":
-                    expr = f"{expr}.date() if {expr} is not None else None"
-                dim_pairs.append(f"{d_name!r}: {expr}")
-                req_checks.append(f"{src_cont}.get({f_name!r}) is not None")
+                    expr = f"({expr}.date() if {expr} is not None else None)"
+                kw_parts.append(f"{d_name}={expr}")
+                if d_member.required:
+                    req_checks.append(f"{src_cont}.get({f_name!r}) is not None")
             on_date_arg = ""
             if calc.date_field:
                 d_field = header_fields.get(calc.date_field)
@@ -1735,21 +1828,7 @@ def calculations_and_validations_source(
                 val_expr = f"_rec[{calc.resource!r}]"
             cond_empty = f"if {container}.get({col_name!r}) in (None, '', 0):" if calc.only_if_empty else ""
             dim_guard = " and ".join(req_checks) if req_checks else "True"
-            kw_args = ", ".join(
-                f"{d_name}="
-                + (
-                    f"{'row' if calc.dimension_map[d_name].startswith('row:') else 'self._data'}"
-                    f".get({calc.dimension_map[d_name].split(':', 1)[1]!r})"
-                    + (
-                        ".date()"
-                        if dim_members[d_name].value_type == "Дата"
-                        and fields_scope[calc.dimension_map[d_name]].kind == "DateTime"
-                        else ""
-                    )
-                )
-                for d_name in dim_members
-                if calc.dimension_map.get(d_name)
-            )
+            kw_args = ", ".join(kw_parts)
             if part_name:
                 calc_lines.append(f"        for row in self._table_data.get({part_name!r}, []):")
                 indent = "            "
@@ -1935,7 +2014,7 @@ def initial_data_source(
                         if isinstance(parsed, Decimal) and not parsed.is_finite():
                             raise ValueError
                     if item.kind == "Choice":
-                        allowed = {value.strip() for value in item.choices.split(",") if value.strip()}
+                        allowed = {code for code, _ in parse_choice_options(item.choices)}
                         selected = [part.strip() for part in raw.split("|") if part.strip()] if item.multi else [raw]
                         if not selected or not set(selected).issubset(allowed):
                             raise ValueError
@@ -2053,6 +2132,44 @@ class StudioProject:
                 seen.add(section)
                 sections.append(section)
         return sections
+
+    def describe(self) -> str:
+        """Render the editable project metadata as plain text."""
+        lines = [self.title, "", f"Идентификатор приложения — {self.app_id}.", "", "Сущности"]
+
+        def describe_fields(fields: list[StudioField]) -> None:
+            lines.append("")
+            for item in fields:
+                target = f" → {item.target}" if item.target else ""
+                required = ", обязательное" if item.required else ""
+                lines.append(f"  • {item.name} — {item.label} ({item.kind}{target}{required})")
+
+        for entity in self.entities:
+            lines.extend(("", f"{entity.label} ({entity.name}) — {entity.kind}"))
+            describe_fields(entity.fields)
+            for part in entity.table_parts:
+                lines.extend(("", f"Табличная часть «{part.label}» ({part.name})"))
+                describe_fields(part.fields)
+        lines.extend(("", "Регистры", ""))
+        for register in self.registers:
+            lines.append(f"{register.name} — {register.kind}")
+            for member in register.members:
+                target = f" → {member.target}" if member.target else ""
+                lines.append(f"  • {member.name} — {member.label} ({member.kind.lower()}, {member.value_type}{target})")
+            lines.append("")
+        lines.extend(("Отчёты", ""))
+        for report in self.reports:
+            source = f"{report.entity}.{report.table_part}" if report.table_part else report.entity
+            columns = ", ".join(report.columns)
+            details = f" Колонки — {columns}." if columns else ""
+            lines.append(f"  • {report.title} ({report.name}). Источник — {source}.{details}")
+        roles = set(self.all_roles())
+        if self.local_accounts:
+            roles.add("admin")
+        lines.extend(("", "Роли", "", *(f"  • {role}" for role in sorted(roles))))
+        if not roles:
+            lines.append("Роли не настроены.")
+        return "\n".join(lines) + "\n"
 
     def column_rename_targets(self) -> dict[str, list[str]]:
         targets: dict[str, list[str]] = {}
@@ -2188,11 +2305,13 @@ class StudioProject:
                         calc.dimension_map[d_key] = new_pref
         for val in entity.validations:
             if not part:
-                if val.kind == "compare":
+                if val.kind in ("compare", "overlap"):
                     if val.target == old:
                         val.target = new
                     if val.other == old:
                         val.other = new
+                if val.kind == "overlap" and val.column == old:
+                    val.column = new
             elif val.kind == "unique_rows" and val.target == part and val.column == old:
                 val.column = new
         if not part and entity.form is not None:
@@ -2541,7 +2660,9 @@ class StudioProject:
                         )
                     lines.append(
                         "        "
-                        + field_source(item, part.name, names, imports, entities=entities, siblings=part.fields)
+                        + field_source(
+                            item, part.name, names, imports, entities=entities, siblings=part.fields, indent="        ",
+                        )
                     )
             if entity.print_form is not None:
                 imports.add("PrintForm")
@@ -2553,7 +2674,7 @@ class StudioProject:
                 lines.extend(form_source(entity, imports, indent="    ", attr_name="__form__"))
             custom_methods = parse_studio_code(entity.code, "Код объекта", entity_name=entity.name)
             has_init = any(isinstance(node, ast.FunctionDef) and node.name == "__init__" for node in custom_methods.body)
-            if not has_init:
+            if not has_init and entity.table_parts:
                 uses_any = True
                 lines.extend(("", "    def __init__(self, **values: Any) -> None:", "        super().__init__(**values)"))
             if entity.movements:
@@ -2564,13 +2685,17 @@ class StudioProject:
                 lines.extend(movement_source(entity, registers))
             if entity.calculations or entity.validations:
                 val_lines, save_lines = calculations_and_validations_source(entity, entities, registers, imports)
+                movement_checks = movement_validation_source(entity, registers, imports)
                 defined_methods = {node.name for node in custom_methods.body if isinstance(node, ast.FunctionDef)}
                 if val_lines and "on_validate" in defined_methods:
                     raise ValueError(f"{entity.label}: выберите визуальные проверки или метод on_validate() в Python.")
                 if save_lines and "before_save" in defined_methods:
                     raise ValueError(f"{entity.label}: выберите визуальные расчёты или метод before_save() в Python.")
+                if movement_checks and "validate_movements" in defined_methods:
+                    raise ValueError(f"{entity.label}: выберите визуальный контроль остатков или метод validate_movements().")
                 lines.extend(val_lines)
                 lines.extend(save_lines)
+                lines.extend(movement_checks)
             if entity.code.strip():
                 body = entity.code.strip("\n").splitlines()
                 block_spans[len(blocks)] = StudioSourceSpan(
@@ -2676,15 +2801,20 @@ class StudioProject:
         start = self.start_target.strip() or self.entities[0].name
         if start not in start_candidates:
             raise ValueError(f"Стартовый экран «{start}» не найден среди объектов и отчётов.")
-        db_arg = f", db_path={str(preview_database)!r}" if preview_database is not None else ""
-        size_arg = (
-            f", window_size=({self.window_width}, {self.window_height})"
-            if (self.window_width, self.window_height) != (1200, 800) else ""
-        )
-        rename_arg = ", column_renames=_DECUI_COLUMN_RENAMES" if self.column_renames else ""
-        part_arg = ", table_part_renames=_DECUI_TABLE_PART_RENAMES" if self.table_part_renames else ""
-        auth_arg = ", local_accounts=True" if (self.local_accounts or backup_has_accounts) and not preview_role else ""
-        seed_arg = ", first_run=_seed_initial_data" if seed and backup_has_accounts is None else ""
+        app_args = [f"title={self.title!r}", f"app_id={self.app_id!r}", f"start={start}"]
+        if (self.window_width, self.window_height) != (1200, 800):
+            app_args.append(f"window_size=({self.window_width}, {self.window_height})")
+        if preview_database is not None:
+            app_args.append(f"db_path={str(preview_database)!r}")
+        if (self.local_accounts or backup_has_accounts) and not preview_role:
+            app_args.append("local_accounts=True")
+        if seed and backup_has_accounts is None:
+            app_args.append("first_run=_seed_initial_data")
+        if self.column_renames:
+            app_args.append("column_renames=_DECUI_COLUMN_RENAMES")
+        if self.table_part_renames:
+            app_args.append("table_part_renames=_DECUI_TABLE_PART_RENAMES")
+        app_call = _format_call("    app = ERPApplication", app_args, indent="    ", max_line=100)
         parse_studio_code(self.imports, "Код перед объектами")
         custom_code = parse_studio_code(self.logic, "Код после объектов")
         has_setup = any(isinstance(node, ast.FunctionDef) and node.name == "configure_app" for node in custom_code.body)
@@ -2729,11 +2859,7 @@ class StudioProject:
             seed,
             f"_DECUI_COLUMN_RENAMES = {self.column_renames!r}" if self.column_renames else "",
             f"_DECUI_TABLE_PART_RENAMES = {self.table_part_renames!r}" if self.table_part_renames else "",
-            (
-                f"if __name__ == '__main__':\n    app = ERPApplication("
-                f"title={self.title!r}, app_id={self.app_id!r}, start={start}{size_arg}{db_arg}{auth_arg}{seed_arg}{rename_arg}{part_arg})"
-                f"{setup_line}{reminders_block}{role_line}\n    raise SystemExit(app.run())"
-            ),
+            f"if __name__ == '__main__':\n{app_call}{setup_line}{reminders_block}{role_line}\n    raise SystemExit(app.run())",
         ):
             append(section)
         source = "\n\n\n".join(chunks) + "\n"
@@ -2873,7 +2999,8 @@ class StudioProject:
                     lines.extend(form_source(entity, imports, indent="    ", attr_name="__form__"))
                 except ValueError:
                     pass
-            lines.extend(("", "    def __init__(self, **values: Any) -> None:", "        super().__init__(**values)"))
+            if entity.table_parts:
+                lines.extend(("", "    def __init__(self, **values: Any) -> None:", "        super().__init__(**values)"))
             if entity.movements:
                 try:
                     lines.extend(movement_source(entity, registers))
@@ -2884,6 +3011,7 @@ class StudioProject:
                     v_lines, s_lines = calculations_and_validations_source(entity, entities, registers, imports)
                     lines.extend(v_lines)
                     lines.extend(s_lines)
+                    lines.extend(movement_validation_source(entity, registers, imports))
                 except ValueError:
                     pass
 
@@ -3047,8 +3175,8 @@ class StudioProject:
             if field.kind == "Time":
                 return "datetime.time(12, 0)"
             if field.kind == "Choice":
-                opts = [v.strip() for v in field.choices.split(",") if v.strip()]
-                return repr(opts[0] if opts else "")
+                opts = parse_choice_options(field.choices)
+                return repr(opts[0][0] if opts else "")
             return None
 
         def can_auto_build(entity: StudioEntity, visiting: set[str]) -> bool:
@@ -3115,6 +3243,8 @@ class StudioProject:
                     kwargs.append(f"{part.name}=[{{{', '.join(row_pairs)}}}]")
                 lines.append(f"    {var_name} = db.save({entity.name}({', '.join(kwargs)}), validate=True)")
                 lines.append(f"    assert db.get({entity.name}, {var_name}.id) is not None")
+                if entity.print_form is not None and not entity.owner_only:
+                    lines.append(f"    assert '<h1' in {var_name}.__print_form__.render_html(db, {var_name})")
                 if (
                     entity.kind == "Документ"
                     and (entity.workflow is None or not entity.workflow.post_states)
@@ -3158,21 +3288,25 @@ class StudioProject:
         return entry
 
     def export_full_project(self, directory: Path) -> Path:
-        """Export a complete runnable project folder with app.py, test_app.py, README.md, and project JSON."""
+        """Export a runnable project with tests, instructions, a description, and Studio metadata."""
         from decui.cli import STARTER_GITIGNORE
 
-        entry = self.export(directory)
         tests = directory / "test_app.py"
         readme = directory / "README.md"
+        description = directory / DESCRIPTION_FILENAME
         gitignore = directory / ".gitignore"
         spec = directory / f"{self.app_id}.decui.json"
-        for path in (tests, readme, gitignore, spec):
+        for path in (tests, readme, description, gitignore, spec):
             if path.exists():
                 raise FileExistsError(f"Файл уже существует: {path}")
+        entry = self.export(directory)
         tests.write_text(self.smoke_test_source(), encoding="utf-8")
+        with description.open("x", encoding="utf-8") as file:
+            file.write(self.describe())
         readme.write_text(
             f"# {self.title}\n\n"
             "Проект сгенерирован в **DECUI Studio**.\n\n"
+            f"Пояснительная записка — `{DESCRIPTION_FILENAME}`.\n\n"
             "## Команды\n\n"
             "```bash\n"
             "decui check\n"

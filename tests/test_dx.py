@@ -205,8 +205,8 @@ def test_installed_cli_scaffolds_and_tests_project(tmp_path, template_args, sche
         return result.stdout
 
     assert cli(tmp_path, "--version").startswith("decui ")
-    assert "decui test" in cli(tmp_path, "new", "my_erp", *template_args)
-    project = tmp_path / "my_erp"
+    assert "decui test" in cli(tmp_path, "new", "warehouse", *template_args)
+    project = tmp_path / "warehouse"
     assert (project / "README.md").is_file()
     ignore_rules = (project / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert {"*.db", "*.sqlite3", "*.db-*", "*.sqlite3-*", "/dist/"} <= set(ignore_rules)
@@ -418,3 +418,63 @@ def test_cli_works_with_project_directory_and_module_entrypoint(tmp_path, monkey
     with pytest.raises(SystemExit) as exc_info:
         cli.studio_main(["--version"])
     assert exc_info.value.code == 0
+
+
+def test_offline_docs_and_describe(tmp_path, monkeypatch, capsys):
+    from decui import cli
+    from decui.studio_project import invoice_template
+
+    opened = []
+    monkeypatch.setattr(cli.webbrowser, "open", lambda url: opened.append(url) or True)
+    assert cli.cmd_docs() == 0
+    assert opened == [cli.local_docs_path().as_uri()]
+    public_docs = Path(__file__).resolve().parents[1] / "docs" / "index.html"
+    assert cli.local_docs_path().read_bytes() == public_docs.read_bytes()
+    assert 'src="https://' not in public_docs.read_text(encoding="utf-8")
+    monkeypatch.setattr(cli.webbrowser, "open", lambda url: False)
+    assert cli.cmd_docs() == 0
+    assert "cheatsheet.md" in capsys.readouterr().out
+
+    project = invoice_template()
+    path = tmp_path / "warehouse.decui.json"
+    project.write(path)
+    entry = project.export(tmp_path)
+    describe = subprocess.run(
+        [sys.executable, "-m", "decui", "describe", str(tmp_path)],
+        capture_output=True, text=True, timeout=20, check=True,
+    )
+    assert describe.stdout == project.describe()
+    description = tmp_path / "Пояснительная записка.txt"
+    subprocess.run(
+        [sys.executable, "-m", "decui", "describe", str(tmp_path), "-o", str(description)],
+        capture_output=True, text=True, timeout=20, check=True,
+    )
+    assert description.read_text(encoding="utf-8") == describe.stdout
+    python_description = subprocess.run(
+        [sys.executable, "-m", "decui", "describe", str(entry)],
+        capture_output=True, text=True, timeout=20, check=True,
+    )
+    for name in ("Табличная часть", "\nРегистры\n", "\nОтчёты\n", "\nРоли\n", "Stock"):
+        assert name in python_description.stdout
+    assert not any(line.startswith("#") or "`" in line for line in python_description.stdout.splitlines())
+
+
+def test_check_warns_about_main_guard_app_id_and_posting(tmp_path):
+    path = tmp_path / "app.py"
+    path.write_text(
+        "from decui import Document, document, ERPApplication as App\n\n"
+        "@document\n"
+        "class Delivery(Document):\n"
+        "    def get_movements(self):\n"
+        "        return []\n\n"
+        "def main():\n"
+        "    return App(title='Delivery').run()\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "decui", "check", str(path)],
+        capture_output=True, text=True, timeout=20, check=True,
+    )
+    assert 'if __name__ == "__main__":' in result.stderr
+    assert "укажите app_id" in result.stderr
+    assert "Delivery формирует движения без явной команды проведения" in result.stderr

@@ -17,9 +17,10 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, QSignalBlocker, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QIcon, QKeySequence, QPainter, QPixmap, QShortcut, QTextCursor
+from PySide6.QtCore import QModelIndex, QProcess, QProcessEnvironment, QRect, QSettings, QSignalBlocker, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontDatabase, QIcon, QKeySequence, QPainter, QPixmap, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QAbstractItemView,
     QApplication,
     QCheckBox,
@@ -48,6 +49,9 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QStackedWidget,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -57,15 +61,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from decui import Boolean, Choice, Date, DateTime, Decimal as DecimalField, Integer, Ref, String, Time
-from decui.cli import build_arguments
+from decui.cli import _docs_fallback, build_arguments, local_docs_path
 from decui.entity import Document
 from decui.fields import BasisTable, Field
 from decui.files import copy_sqlite, publish_new_file, stage_decui_backup
-from decui.studio_form_designer import FormDesignerWidget
+from decui.studio_form_designer import FormDesignerWidget, _make_preview_field
+from decui.studio_icons import studio_icon
 from decui.studio_lsp import LspLocation, LspSymbol, MappedDiagnostic, StudioLspBridge
 from decui.studio_project import (
     CURRENCY_PRESETS,
+    DESCRIPTION_FILENAME,
     DIMENSION_TYPES,
     ENTITY_TYPES,
     FIELD_TYPES,
@@ -101,6 +106,7 @@ from decui.studio_project import (
     movement_fields,
     movement_source,
     order_invoice_template,
+    parse_choice_options,
     parse_studio_code,
     purchase_prices_template,
     register_report_columns,
@@ -145,20 +151,100 @@ def _inspect_db_accounts(path: Path) -> bool | None:
 
 def _kind_badge_icon(kind: str) -> QIcon:
     """Create a crisp 18x18 rounded badge icon distinguishing Catalog vs Document."""
-    pm = QPixmap(18, 18)
-    pm.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pm)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    is_doc = kind == "Документ"
-    bg = QColor("#1e7a6d") if is_doc else QColor("#2563ae")
-    painter.setBrush(bg)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.drawRoundedRect(1, 1, 16, 16, 4, 4)
-    painter.setPen(QColor("#ffffff"))
-    painter.setFont(QFont("", 9, QFont.Weight.Bold))
-    painter.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "Д" if is_doc else "С")
-    painter.end()
-    return QIcon(pm)
+    return studio_icon("badge_doc" if kind == "Документ" else "badge_cat", size=18)
+
+
+class _EntityListDelegate(QStyledItemDelegate):
+    """Two-line card delegate for the Studio object list showing label, class name, section, and counts."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._theme = "dark"
+
+    def set_theme(self, theme: str) -> None:
+        self._theme = theme
+
+    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
+        return QSize(max(120, option.rect.width()), 44)
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        meta = index.data(Qt.ItemDataRole.UserRole + 1)
+        if not isinstance(meta, tuple) or len(meta) != 5:
+            super().paint(painter, option, index)
+            return
+        py_name, section, field_count, table_count, kind = meta
+        label = str(index.data(Qt.ItemDataRole.DisplayRole) or "Без подписи")
+        is_dark = self._theme == "dark"
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = option.rect.adjusted(2, 1, -2, -1)
+        if selected:
+            bg = QColor("#2e436e") if is_dark else QColor("#dbeafe")
+            painter.setPen(QColor("#467ff2") if is_dark else QColor("#93c5fd"))
+            painter.setBrush(bg)
+            painter.drawRoundedRect(rect, 6, 6)
+            accent = QColor("#467ff2") if is_dark else QColor("#225da6")
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(accent)
+            painter.drawRoundedRect(QRect(rect.left() + 1, rect.top() + 6, 3, rect.height() - 12), 1.5, 1.5)
+        elif hovered:
+            bg = QColor("#2b2d30") if is_dark else QColor("#eef4fd")
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(bg)
+            painter.drawRoundedRect(rect, 6, 6)
+
+        badge_icon = _kind_badge_icon(str(kind))
+        badge_rect = QRect(rect.left() + 8, rect.top() + (rect.height() - 18) // 2, 18, 18)
+        badge_icon.paint(painter, badge_rect)
+
+        count_parts = [f"{field_count} п."]
+        if table_count:
+            count_parts.append(f"{table_count} т.")
+        count_text = " · ".join(count_parts)
+        sub_font = QFont(option.font)
+        sub_font.setPointSize(max(7, sub_font.pointSize() - 1))
+        count_w = painter.fontMetrics().horizontalAdvance(count_text) + 12
+
+        text_left = badge_rect.right() + 8
+        text_right = rect.right() - count_w - 6
+        title_font = QFont(option.font)
+        title_font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(title_font)
+        title_color = (
+            QColor("#ffffff") if (selected and is_dark)
+            else QColor("#142945") if selected
+            else QColor("#dfe1e5") if is_dark
+            else QColor("#172b46")
+        )
+        painter.setPen(title_color)
+        title_rect = QRect(text_left, rect.top() + 5, max(20, text_right - text_left), 18)
+        elided_title = painter.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, title_rect.width())
+        painter.drawText(title_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided_title)
+
+        painter.setFont(sub_font)
+        muted_color = (
+            QColor("#c7d8f5") if (selected and is_dark)
+            else QColor("#355582") if selected
+            else QColor("#9da0a8") if is_dark
+            else QColor("#566577")
+        )
+        painter.setPen(muted_color)
+        sub_text = f"{py_name} · {section}" if section else str(py_name)
+        sub_rect = QRect(text_left, rect.top() + 23, max(20, rect.right() - text_left - 6), 16)
+        elided_sub = painter.fontMetrics().elidedText(sub_text, Qt.TextElideMode.ElideRight, sub_rect.width())
+        painter.drawText(sub_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided_sub)
+
+        pill_rect = QRect(rect.right() - count_w - 2, rect.top() + 6, count_w - 4, 16)
+        pill_bg = QColor("#223352") if (selected and is_dark) else QColor("#26282e") if is_dark else QColor("#e8eff9")
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(pill_bg)
+        painter.drawRoundedRect(pill_rect, 4, 4)
+        painter.setPen(muted_color)
+        painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, count_text)
+        painter.restore()
 
 
 def _toolbar_divider() -> QFrame:
@@ -230,6 +316,7 @@ class StudioWindow(QMainWindow):
         self._mapped_diagnostics: list[MappedDiagnostic] = []
         self._undo_stack: list[str] = []
         self._redo_stack: list[str] = []
+        self._themed_icons: list[tuple[QAbstractButton, str, str]] = []
         self._lsp_bridge = StudioLspBridge(self._lsp_snapshot, parent=self)
         self._lsp_bridge.status_changed.connect(self._on_lsp_status)
         self._lsp_bridge.mapped_diagnostics.connect(self._on_lsp_diagnostics)
@@ -258,6 +345,9 @@ class StudioWindow(QMainWindow):
         if auto_lsp:
             QTimer.singleShot(50, self._lsp_bridge.start)
 
+    def _bind_icon(self, button: QAbstractButton, icon_name: str, tone: str = "normal") -> None:
+        self._themed_icons.append((button, icon_name, tone))
+
     def _build(self) -> None:
         root = QWidget()
         self.setCentralWidget(root)
@@ -265,60 +355,89 @@ class StudioWindow(QMainWindow):
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(6)
         bar = QHBoxLayout()
-        bar.setSpacing(4)
-        for title, tip, slot in (
-            ("Новый", "Создать пустой проект (Ctrl+Shift+N)", self.new_project),
-            ("Шаблоны", "Открыть готовый пример приложения", self.choose_template),
-            ("Открыть", "Открыть файл проекта .decui.json (Ctrl+O)", self.open_project),
-            ("Сохранить", "Сохранить проект (Ctrl+S)", self.save_project),
+        bar.setSpacing(3)
+        for title, icon_name, tip, slot, icon_only in (
+            ("", "new", "Новый пустой проект (Ctrl+Shift+N)", self.new_project, True),
+            ("", "templates", "Открыть готовый пример приложения (шаблоны)", self.choose_template, True),
+            ("", "open", "Открыть файл проекта .decui.json (Ctrl+O)", self.open_project, True),
+            ("Сохранить", "save", "Сохранить проект (Ctrl+S)", self.save_project, False),
         ):
             button = QPushButton(title)
-            button.setProperty("tool", True)
+            button.setIconSize(QSize(14, 14))
             button.setToolTip(tip)
             button.clicked.connect(slot)
+            if icon_only:
+                button.setProperty("compact", True)
+                button.setFixedWidth(28)
+            else:
+                button.setProperty("tool", True)
+            self._bind_icon(button, icon_name)
+            if icon_name == "save":
+                self._save_btn = button
             bar.addWidget(button)
 
-        self._undo_btn = QPushButton("↶")
+        self._undo_btn = QPushButton("")
         self._undo_btn.setProperty("compact", True)
         self._undo_btn.setFixedWidth(28)
+        self._undo_btn.setIconSize(QSize(14, 14))
         self._undo_btn.setToolTip("Отменить последнее изменение структуры")
         self._undo_btn.setEnabled(False)
         self._undo_btn.clicked.connect(self.undo)
+        self._bind_icon(self._undo_btn, "undo")
         bar.addWidget(self._undo_btn)
 
-        self._redo_btn = QPushButton("↷")
+        self._redo_btn = QPushButton("")
         self._redo_btn.setProperty("compact", True)
         self._redo_btn.setFixedWidth(28)
+        self._redo_btn.setIconSize(QSize(14, 14))
         self._redo_btn.setToolTip("Повторить отменённое изменение структуры")
         self._redo_btn.setEnabled(False)
         self._redo_btn.clicked.connect(self.redo)
+        self._bind_icon(self._redo_btn, "redo")
         bar.addWidget(self._redo_btn)
 
         bar.addWidget(_toolbar_divider())
         check_btn = QPushButton("Проверить")
         check_btn.setProperty("tool", True)
+        check_btn.setIconSize(QSize(14, 14))
         check_btn.setToolTip("Проверить код, ссылки и схему базы данных (Ctrl+F9)")
         check_btn.clicked.connect(self.check)
+        self._bind_icon(check_btn, "check")
         bar.addWidget(check_btn)
 
         run_btn = QPushButton("Запустить")
+        run_btn.setIconSize(QSize(14, 14))
         run_btn.setToolTip("Запустить предпросмотр приложения (Shift+F10 / F5)")
         run_btn.setProperty("primary", True)
         run_btn.clicked.connect(self.preview)
+        self._bind_icon(run_btn, "run", "primary")
         bar.addWidget(run_btn)
 
-        self._stop_btn = QPushButton("■")
+        self._stop_btn = QPushButton("")
         self._stop_btn.setProperty("compact", True)
         self._stop_btn.setFixedWidth(28)
+        self._stop_btn.setIconSize(QSize(14, 14))
         self._stop_btn.setToolTip("Остановить запущенное приложение (Ctrl+F2)")
         self._stop_btn.setProperty("danger", True)
         self._stop_btn.setEnabled(False)
         self._stop_btn.clicked.connect(self.process.terminate)
+        self._bind_icon(self._stop_btn, "stop", "danger")
         bar.addWidget(self._stop_btn)
+
+        search_btn = QPushButton("")
+        search_btn.setProperty("compact", True)
+        search_btn.setFixedWidth(28)
+        search_btn.setIconSize(QSize(14, 14))
+        search_btn.setToolTip("Быстрый переход к объекту, отчёту или вкладке (Ctrl+N)")
+        search_btn.clicked.connect(self._quick_navigate_dialog)
+        self._bind_icon(search_btn, "search")
+        bar.addWidget(search_btn)
 
         more = QPushButton("Действия")
         more.setProperty("tool", True)
+        more.setIconSize(QSize(14, 14))
         more.setToolTip("База данных, автотесты, импорт/экспорт и сборка .exe")
+        self._bind_icon(more, "actions")
         actions_menu = QMenu(more)
         self._recent_menu = actions_menu.addMenu("Недавние проекты")
         self._refresh_recent_menu()
@@ -350,12 +469,13 @@ class StudioWindow(QMainWindow):
         actions_menu.addAction("Экспорт Python", self.export)
         actions_menu.addAction("Экспорт полного проекта…", self.export_full)
         actions_menu.addAction("Собрать", self.build)
+        actions_menu.addAction("Экспорт описания (.txt)", self.export_description)
         actions_menu.addAction("Остановить (Ctrl+F2)", self.process.terminate)
         more.setMenu(actions_menu)
         bar.addWidget(more)
 
         bar.addStretch()
-        self._theme_btn = QPushButton("☀")
+        self._theme_btn = QPushButton("")
         self._theme_btn.setProperty("compact", True)
         self._theme_btn.setFixedWidth(30)
         self._theme_btn.setToolTip("Переключить тему оформления (Ctrl+Alt+T)")
@@ -366,7 +486,13 @@ class StudioWindow(QMainWindow):
         guide.setProperty("tool", True)
         guide.setToolTip("Открыть интерактивное руководство DECUI Studio (Ctrl+N — быстрый поиск по проекту)")
         guide.clicked.connect(self._open_guide)
+        self._bind_icon(guide, "book")
         bar.addWidget(guide)
+        help_btn = QPushButton("Справка (оффлайн)")
+        help_btn.setProperty("tool", True)
+        help_btn.setToolTip("Открыть локальную справку DECUI (F1)")
+        help_btn.clicked.connect(self._open_guide)
+        self.statusBar().addPermanentWidget(help_btn)
         layout.addLayout(bar)
         self._palette_actions = []
         self._shortcut("Новый проект", QKeySequence("Ctrl+Shift+N"), self.new_project)
@@ -377,6 +503,7 @@ class StudioWindow(QMainWindow):
         self._shortcut("Запустить приложение (F5)", QKeySequence(Qt.Key.Key_F5), self.preview)
         self._shortcut("Остановить приложение", QKeySequence("Ctrl+F2"), self.process.terminate)
         self._shortcut("Проверить проект", QKeySequence("Ctrl+F9"), self.check)
+        self._shortcut("Справка (оффлайн)", QKeySequence(Qt.Key.Key_F1), self._open_guide)
         self._shortcut("Запустить автотест проекта", QKeySequence("Ctrl+Shift+F10"), self.run_smoke_tests)
         self._shortcut("Структура кода (символы)", QKeySequence("Ctrl+F12"), self._focus_symbols_tree)
         self._shortcut("Перейти к объекту / отчёту", QKeySequence("Ctrl+N"), self._quick_navigate_dialog)
@@ -398,19 +525,27 @@ class StudioWindow(QMainWindow):
         left = QVBoxLayout(sidebar)
         left.setContentsMargins(0, 0, 4, 0)
         left.setSpacing(6)
+        side_title_row = QHBoxLayout()
         header = QLabel("Модель данных")
         header.setProperty("sectionTitle", True)
-        left.addWidget(header)
+        side_title_row.addWidget(header)
+        side_title_row.addStretch()
+        self._entity_count_label = QLabel("0")
+        self._entity_count_label.setProperty("badge", True)
+        side_title_row.addWidget(self._entity_count_label)
+        left.addLayout(side_title_row)
         side_hdr = QHBoxLayout()
         side_hdr.setSpacing(4)
-        add_ent_top = QPushButton("+ Объект")
+        add_ent_top = QPushButton("Объект")
         add_ent_top.setProperty("primary", True)
         add_ent_top.setToolTip("Создать новый справочник или документ")
         add_ent_top.clicked.connect(self._add_entity)
+        self._bind_icon(add_ent_top, "add", "primary")
         side_hdr.addWidget(add_ent_top)
         preset_btn = QPushButton("Заготовки ▾")
         preset_btn.setProperty("tool", True)
         preset_btn.setToolTip("Быстро добавить типовой объект с готовыми полями")
+        self._bind_icon(preset_btn, "templates")
         preset_menu = QMenu(preset_btn)
         preset_menu.addAction("Справочник «Товары»", lambda: self._add_preset_entity("product"))
         preset_menu.addAction("Справочник «Контрагенты»", lambda: self._add_preset_entity("partner"))
@@ -423,10 +558,18 @@ class StudioWindow(QMainWindow):
         self.entity_filter = QLineEdit()
         self.entity_filter.setPlaceholderText("Фильтр объектов…")
         self.entity_filter.setClearButtonEnabled(True)
+        self._filter_action = self.entity_filter.addAction(
+            studio_icon("search", theme=self._theme, tone="muted"),
+            QLineEdit.ActionPosition.LeadingPosition,
+        )
         self.entity_filter.textChanged.connect(lambda _text: self._refresh_entity_list())
         left.addWidget(self.entity_filter)
 
         self.entities = QListWidget()
+        self.entities.setMouseTracking(True)
+        self.entities.setSpacing(2)
+        self._entity_delegate = _EntityListDelegate(self.entities)
+        self.entities.setItemDelegate(self._entity_delegate)
         self.entities.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.entities.customContextMenuRequested.connect(self._show_entity_context_menu)
         self.entities.currentRowChanged.connect(self._select)
@@ -438,18 +581,19 @@ class StudioWindow(QMainWindow):
 
         order_controls = QHBoxLayout()
         order_controls.setSpacing(4)
-        for label, tip, slot in (
-            ("Копия", "Дублировать выбранный объект", self._duplicate_entity),
-            ("↑", "Переместить объект выше в списке", lambda: self._move_entity(-1)),
-            ("↓", "Переместить объект ниже в списке", lambda: self._move_entity(1)),
-            ("Удалить", "Удалить выбранный объект (Del)", self._remove_entity),
+        for label, icon_name, tone, tip, slot in (
+            ("Копия", "duplicate", "normal", "Дублировать выбранный объект", self._duplicate_entity),
+            ("", "up", "normal", "Переместить объект выше в списке", lambda: self._move_entity(-1)),
+            ("", "down", "normal", "Переместить объект ниже в списке", lambda: self._move_entity(1)),
+            ("Удалить", "delete", "danger", "Удалить выбранный объект (Del)", self._remove_entity),
         ):
             button = QPushButton(label)
             button.setToolTip(tip)
-            if label in ("↑", "↓"):
+            self._bind_icon(button, icon_name, tone)
+            if icon_name in ("up", "down"):
                 button.setProperty("compact", True)
                 button.setFixedWidth(30)
-            elif label == "Удалить":
+            elif tone == "danger":
                 button.setProperty("danger", True)
             button.clicked.connect(slot)
             order_controls.addWidget(button)
@@ -461,17 +605,18 @@ class StudioWindow(QMainWindow):
         proj_nav_layout.setSpacing(4)
         self._nav_buttons: dict[str, QPushButton] = {}
         nav_specs = (
-            ("app", "Настройки", "Общие настройки приложения и база (вкладка «Приложение»)", 0, 0),
-            ("reports", "Отчёты", "Список отчётов и диаграмм (вкладка «Отчёты»)", 0, 1),
-            ("registers", "Регистры", "Регистры накопления и сведений (вкладка «Регистры»)", 1, 0),
-            ("seeds", "Данные", "Начальные записи при первом запуске (вкладка «Начальные данные»)", 1, 1),
-            ("source", "Код app.py", "Сгенерированный код проекта (вкладка «Код проекта»)", 2, 0),
-            ("overview", "Обзор / ER", "Схема связей, статистика и диагностика (вкладка «Обзор»)", 2, 1),
+            ("app", "Настройки", "settings", "Общие настройки приложения и база (вкладка «Приложение»)", 0, 0),
+            ("reports", "Отчёты", "report", "Список отчётов и диаграмм (вкладка «Отчёты»)", 0, 1),
+            ("registers", "Регистры", "register", "Регистры накопления и сведений (вкладка «Регистры»)", 1, 0),
+            ("seeds", "Данные", "seed", "Начальные записи при первом запуске (вкладка «Начальные данные»)", 1, 1),
+            ("source", "Код app.py", "code", "Сгенерированный код проекта (вкладка «Код проекта»)", 2, 0),
+            ("overview", "Обзор / ER", "overview", "Схема связей, статистика и диагностика (вкладка «Обзор»)", 2, 1),
         )
-        for nav_key, nav_label, nav_tip, r_i, c_i in nav_specs:
+        for nav_key, nav_label, nav_icon, nav_tip, r_i, c_i in nav_specs:
             nbtn = QPushButton(nav_label)
             nbtn.setProperty("tool", True)
             nbtn.setToolTip(nav_tip)
+            self._bind_icon(nbtn, nav_icon, "project")
             nbtn.clicked.connect(lambda _c=False, k=nav_key: self._jump_project_section(k))
             proj_nav_layout.addWidget(nbtn, r_i, c_i)
             self._nav_buttons[nav_key] = nbtn
@@ -503,11 +648,13 @@ class StudioWindow(QMainWindow):
         self._ctx_preview_btn.setProperty("tool", True)
         self._ctx_preview_btn.setToolTip("Открыть предпросмотр карточки объекта")
         self._ctx_preview_btn.clicked.connect(self._preview_entity_form)
+        self._bind_icon(self._ctx_preview_btn, "preview")
         ctx_layout.addWidget(self._ctx_preview_btn)
         self._ctx_form_btn = QPushButton("Форма →")
         self._ctx_form_btn.setProperty("tool", True)
         self._ctx_form_btn.setToolTip("Перейти в визуальный конструктор формы (Alt+2)")
         self._ctx_form_btn.clicked.connect(lambda: self.tabs.setCurrentWidget(self.form_designer))
+        self._bind_icon(self._ctx_form_btn, "form")
         ctx_layout.addWidget(self._ctx_form_btn)
         right_layout.addWidget(self._context_bar)
 
@@ -522,6 +669,12 @@ class StudioWindow(QMainWindow):
         self._source_mode_hint.setWordWrap(True)
         self._source_mode_hint.setProperty("muted", True)
         source_bar_layout.addWidget(self._source_mode_hint, 1)
+        source_copy_btn = QPushButton("Копировать")
+        source_copy_btn.setProperty("tool", True)
+        source_copy_btn.setToolTip("Скопировать сгенерированный app.py в буфер обмена")
+        source_copy_btn.clicked.connect(self._copy_project_code)
+        self._bind_icon(source_copy_btn, "duplicate")
+        source_bar_layout.addWidget(source_copy_btn)
         self.source_apply_btn = QPushButton("Применить код в Studio")
         self.source_apply_btn.setProperty("primary", True)
         self.source_apply_btn.setEnabled(False)
@@ -535,6 +688,8 @@ class StudioWindow(QMainWindow):
         right_layout.addWidget(self._source_bar)
 
         self.tabs = QTabWidget()
+        self.tabs.setUsesScrollButtons(True)
+        self.tabs.setMinimumWidth(260)
         right_layout.addWidget(self.tabs, 1)
         splitter.addWidget(right_container)
         splitter.setSizes([270, 820])
@@ -564,10 +719,8 @@ class StudioWindow(QMainWindow):
             editor.addWidget(hdr)
 
         # Section 1: Basic properties
-        basic_hdr = QLabel("Основные свойства")
-        basic_hdr.setProperty("sectionTitle", True)
-        editor.addWidget(basic_hdr)
-        basic_form = QFormLayout()
+        basic_box = QGroupBox("Основные свойства")
+        basic_form = QFormLayout(basic_box)
         self.name, self.label = QLineEdit(), QLineEdit()
         self.label.setPlaceholderText("Например: Товары или Заказы покупателей")
         self.name.setPlaceholderText("Имя класса Python (латиницей, PascalCase)")
@@ -589,11 +742,11 @@ class StudioWindow(QMainWindow):
         basic_form.addRow("Раздел меню", self.section)
         basic_form.addRow("Доступ", self.owner_only)
         basic_form.addRow("Последовательность", self.check_sequence)
-        editor.addLayout(basic_form)
+        editor.addWidget(basic_box)
 
         # Section 2: Auto-numbering
-        _add_section_header("Автонумерация")
-        num_layout = QFormLayout()
+        num_box = QGroupBox("Автонумерация")
+        num_layout = QFormLayout(num_box)
         self.prefix, self.number_field = QLineEdit(), QLineEdit()
         self.prefix.setPlaceholderText("Например: INV или PRD")
         self.number_field.setPlaceholderText("number (док.) / code (справ.)")
@@ -603,7 +756,7 @@ class StudioWindow(QMainWindow):
         self.numbering_pattern.addItems(NUMBERING_PATTERNS)
         self.numbering_pattern.setPlaceholderText("По умолчанию: {seq:08d}")
         self.numbering_sample = QLabel()
-        self.numbering_sample.setStyleSheet("color: #566577; font-size: 12px;")
+        self.numbering_sample.setProperty("muted", True)
         for signal in (
             self.prefix.textChanged,
             self.number_field.textChanged,
@@ -617,7 +770,7 @@ class StudioWindow(QMainWindow):
         num_layout.addRow("Префикс", num_pair)
         num_layout.addRow("Шаблон номера", self.numbering_pattern)
         num_layout.addRow("", self.numbering_sample)
-        editor.addLayout(num_layout)
+        editor.addWidget(num_box)
 
         # Section 3: Quick actions for form, rules, permissions, list & print
         _add_section_header("Поведение, интерфейс и права")
@@ -631,6 +784,7 @@ class StudioWindow(QMainWindow):
         self._list_columns_btn.clicked.connect(self._edit_list_columns)
         preview_form = QPushButton("Предпросмотр формы")
         preview_form.clicked.connect(self._preview_entity_form)
+        self._bind_icon(preview_form, "preview")
         self.rules_button = QPushButton("Расчёты и проверки…")
         self.rules_button.clicked.connect(self._edit_rules)
         self._commands_btn = QPushButton("Кнопки действий…")
@@ -665,25 +819,36 @@ class StudioWindow(QMainWindow):
         self.table_part.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.table_part.currentIndexChanged.connect(self._show_fields)
         tables.addWidget(self.table_part, 1)
-        for text, tip, callback in (
-            ("+ Таблица", "Добавить табличную часть (строки документа)", lambda: self._edit_table_part(None)),
-            ("Изм.", "Переименовать выбранную таблицу или изменить вкладку", self._rename_table_part),
-            ("Удалить", "Удалить выбранную табличную часть", self._remove_table_part),
+        for text, icon_name, tone, tip, callback in (
+            ("Таблица", "add", "normal", "Добавить табличную часть (строки документа)", lambda: self._edit_table_part(None)),
+            ("Изм.", "edit", "normal", "Переименовать выбранную таблицу или изменить вкладку", self._rename_table_part),
+            ("Удалить", "delete", "danger", "Удалить выбранную табличную часть", self._remove_table_part),
         ):
             button = QPushButton(text)
             button.setProperty("tool", True)
             button.setToolTip(tip)
-            if text == "Удалить":
+            self._bind_icon(button, icon_name, tone)
+            if tone == "danger":
                 button.setProperty("danger", True)
             button.clicked.connect(callback)
             tables.addWidget(button)
         editor.addLayout(tables)
 
         self.fields = QTableWidget(0, 5)
-        self.fields.setMinimumHeight(140)
-        self.fields.setHorizontalHeaderLabels(["Имя", "Подпись", "Тип", "Обязательное", "Параметры"])
-        self.fields.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.fields.setMinimumHeight(165)
+        self.fields.setAlternatingRowColors(True)
+        self.fields.setShowGrid(False)
+        self.fields.setHorizontalHeaderLabels(["Имя", "Подпись", "Тип", "Обяз.", "Параметры"])
+        hdr = self.fields.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.fields.setColumnWidth(0, 125)
+        self.fields.setColumnWidth(1, 155)
         field_order = self.fields.verticalHeader()
+        field_order.setDefaultSectionSize(28)
         field_order.setSectionsMovable(True)
         field_order.setToolTip("Перетащите номер строки, чтобы изменить порядок полей")
         field_order.sectionMoved.connect(self._field_order_changed)
@@ -695,20 +860,26 @@ class StudioWindow(QMainWindow):
         editor.addWidget(self.fields, 3)
 
         row = QHBoxLayout()
-        for label, slot in (("Добавить", self._add_field), ("Изменить", self._edit_field),
-                            ("Копия", self._duplicate_field), ("Удалить", self._remove_field)):
+        for label, icon_name, tone, slot in (
+            ("Добавить", "add", "primary", self._add_field),
+            ("Изменить", "edit", "normal", self._edit_field),
+            ("Копия", "duplicate", "normal", self._duplicate_field),
+            ("Удалить", "delete", "danger", self._remove_field),
+        ):
             button = QPushButton(label)
-            if label == "Добавить":
+            if tone == "primary":
                 button.setProperty("primary", True)
-            elif label == "Удалить":
+            elif tone == "danger":
                 button.setProperty("danger", True)
+            self._bind_icon(button, icon_name, tone)
             button.clicked.connect(slot)
             row.addWidget(button)
-        for label, tip, offset in (("↑", "Поднять поле выше", -1), ("↓", "Опустить поле ниже", 1)):
-            button = QPushButton(label)
+        for icon_name, tip, offset in (("up", "Поднять поле выше", -1), ("down", "Опустить поле ниже", 1)):
+            button = QPushButton("")
             button.setToolTip(tip)
             button.setProperty("compact", True)
-            button.setFixedWidth(28)
+            button.setFixedWidth(30)
+            self._bind_icon(button, icon_name)
             button.clicked.connect(lambda _checked=False, step=offset: self._move_selected_field(step))
             row.addWidget(button)
         row.addStretch()
@@ -716,20 +887,27 @@ class StudioWindow(QMainWindow):
         fields_hint = QLabel("Двойной щелчок — изменить поле (перетащите № строки для порядка)")
         fields_hint.setProperty("muted", True)
         editor.addWidget(fields_hint)
-        _add_section_header("Логика объекта (методы Python)")
+
+        # Section 5: Object Python code (direct child of self.editor)
+        code_sep = QFrame()
+        code_sep.setProperty("divider", True)
+        code_sep.setFixedHeight(1)
+        editor.addWidget(code_sep)
+        code_title = QLabel("Логика объекта (методы Python)")
+        code_title.setProperty("sectionTitle", True)
+        editor.addWidget(code_title)
         self.code = PythonEditor()
+        self.code.setMinimumHeight(160)
         self.code.setPlaceholderText("Методы класса, команды, обработчики сохранения (before_save, on_validate). Вводите код без внешнего отступа.")
         self.code.textChanged.connect(self._mark_dirty)
         code_header = QHBoxLayout()
-        code_hint = QLabel("Ctrl+Space — подсказки, Ctrl+Q — справка")
+        code_hint = QLabel("Ctrl+Space — подсказки · Ctrl+Q — справка · Ctrl+F — поиск")
         code_hint.setProperty("muted", True)
         code_header.addWidget(code_hint, 1)
         snippet_btn = QPushButton("Шаблон кода ▾")
         snippet_btn.setMenu(self._snippet_menu(self.code, ENTITY_SNIPPETS))
+        self._bind_icon(snippet_btn, "code")
         code_header.addWidget(snippet_btn)
-        commands = QPushButton("Кнопки действий…")
-        commands.clicked.connect(self._edit_commands)
-        code_header.addWidget(commands)
         editor.addLayout(code_header)
         editor.addWidget(self.code, 2)
 
@@ -1124,9 +1302,27 @@ class StudioWindow(QMainWindow):
         self.overview = ProjectOverviewWidget(self._jump_to_diagnostic)
         self.tabs.addTab(self.overview, "Обзор")
 
+        self._tab_icon_specs = (
+            ("entity", "entity", "Поля, табличные части и логика выбранного объекта"),
+            ("settings", "project", "Общие настройки приложения, роли, БД и глобальный код"),
+            ("form", "entity", "Визуальный конструктор карточки и обработчики EntityForm (Alt+2)"),
+            ("report", "project", "Отчёты по объектам и регистрам с группировкой и диаграммами"),
+            ("register", "project", "Регистры накопления (остатки) и сведений (история на дату)"),
+            ("movement", "entity", "Правила записи в регистры при проведении выбранного документа"),
+            ("workflow", "entity", "Статусы и маршрут согласования выбранного объекта"),
+            ("seed", "project", "Начальные данные, загружаемые при первом запуске базы"),
+            ("code", "project", "Полный сгенерированный код app.py и прямое редактирование"),
+            ("overview", "project", "Архитектура, схема связей (ER), статистика и диагностика"),
+        )
+        for idx, (_icon_name, _tone, tip) in enumerate(self._tab_icon_specs):
+            self.tabs.setTabToolTip(idx, tip)
+
         self.tabs.currentChanged.connect(self._tab_changed)
         self.console = QPlainTextEdit()
         self.console.setReadOnly(True)
+        console_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        console_font.setPointSizeF(9.5)
+        self.console.setFont(console_font)
         self.console.setPlaceholderText("Результаты проверки, автотестов и запуска приложения")
         self.problems_list = QListWidget()
         self.problems_list.itemDoubleClicked.connect(self._jump_to_problem_item)
@@ -1173,6 +1369,7 @@ class StudioWindow(QMainWindow):
 
         self.cursor_status_label = QLabel("Стр 1, Кол 1")
         self.lsp_status_label = QLabel("LSP: отключён" if os.environ.get("DECUI_DISABLE_LSP") == "1" else "LSP: запуск…")
+        self.lsp_status_label.setProperty("statusPill", "off" if os.environ.get("DECUI_DISABLE_LSP") == "1" else "warn")
         self.statusBar().addPermanentWidget(self.cursor_status_label)
         self.statusBar().addPermanentWidget(self.lsp_status_label)
         self.statusBar().showMessage("Выберите объект слева или откройте шаблон, затем нажмите «Запустить» (Shift+F10).")
@@ -1258,36 +1455,71 @@ class StudioWindow(QMainWindow):
     def _welcome_panel(self) -> QWidget:
         panel = QWidget()
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(14)
 
         hero = QFrame()
         hero.setProperty("banner", True)
         hero_l = QVBoxLayout(hero)
-        hero_l.setContentsMargins(16, 14, 16, 14)
-        hero_l.setSpacing(6)
+        hero_l.setContentsMargins(18, 16, 18, 16)
+        hero_l.setSpacing(10)
+
+        hero_top = QHBoxLayout()
+        hero_top.setSpacing(12)
+        icon_lbl = QLabel()
+        icon_path = Path(__file__).resolve().parent / "ui" / "studio_icon.svg"
+        if icon_path.is_file():
+            icon_lbl.setPixmap(QIcon(str(icon_path)).pixmap(42, 42))
+        hero_top.addWidget(icon_lbl, 0, Qt.AlignmentFlag.AlignTop)
+        hero_text_col = QVBoxLayout()
+        hero_text_col.setSpacing(4)
         title = QLabel("Добро пожаловать в DECUI Studio")
         title.setProperty("heading", True)
-        hero_l.addWidget(title)
+        hero_text_col.addWidget(title)
         description = QLabel(
-            "Спроектируйте настольное учётное приложение без рутинного кода:\n"
-            "1. Создайте объекты (справочники и документы) и их поля.\n"
-            "2. Настройте форму, расчёты, регистры и отчёты с диаграммами.\n"
-            "3. Нажмите «▶ Запустить» (Shift+F10) для мгновенной проверки и работы с базой."
+            "Визуальная среда для создания настольных учётных приложений на Python и SQLite без рутинного кода."
         )
         description.setWordWrap(True)
-        hero_l.addWidget(description)
+        description.setProperty("muted", True)
+        hero_text_col.addWidget(description)
+        hero_top.addLayout(hero_text_col, 1)
+        hero_l.addLayout(hero_top)
+
+        steps_row = QHBoxLayout()
+        steps_row.setSpacing(8)
+        for num, step_title, step_desc in (
+            ("1", "Модель данных", "Справочники, документы и таблицы"),
+            ("2", "Формы и правила", "Макет карточки, формулы, регистры"),
+            ("3", "Проверка и запуск", "Предпросмотр, автотест и .exe"),
+        ):
+            chip = QFrame()
+            chip.setProperty("stepChip", True)
+            chip_l = QVBoxLayout(chip)
+            chip_l.setContentsMargins(10, 7, 10, 7)
+            chip_l.setSpacing(2)
+            st_lbl = QLabel(f"<b>{num}. {step_title}</b>")
+            st_sub = QLabel(step_desc)
+            st_sub.setWordWrap(True)
+            st_sub.setProperty("muted", True)
+            chip_l.addWidget(st_lbl)
+            chip_l.addWidget(st_sub)
+            steps_row.addWidget(chip, 1)
+        hero_l.addLayout(steps_row)
 
         start_row = QHBoxLayout()
-        new = QPushButton("+ Создать свой объект")
+        start_row.setSpacing(6)
+        new = QPushButton("Создать свой объект")
         new.setProperty("primary", True)
         new.clicked.connect(self._add_entity)
+        self._bind_icon(new, "add", "primary")
         start_row.addWidget(new)
         open_btn = QPushButton("Открыть проект…")
         open_btn.clicked.connect(self.open_project)
+        self._bind_icon(open_btn, "open")
         start_row.addWidget(open_btn)
         import_btn = QPushButton("Импортировать app.py…")
         import_btn.clicked.connect(self.import_python)
+        self._bind_icon(import_btn, "code")
         start_row.addWidget(import_btn)
         start_row.addStretch()
         hero_l.addLayout(start_row)
@@ -1302,47 +1534,57 @@ class StudioWindow(QMainWindow):
         templates = (
             (
                 "Открыть пример «Заказы и накладные»",
+                "Документооборот",
                 "Ввод накладной на основании заказа, перенос строк и движения склада",
                 order_invoice_template,
                 True,
             ),
             (
                 "Открыть пример «CRM и доставка»",
+                "CRM · Продажи",
                 "Зависимые списки (choice_filter), условные поля и отчёт по строкам",
                 crm_delivery_template,
                 False,
             ),
             (
                 "Открыть пример «Закупки и прайс-листы»",
+                "Закупки · Цены",
                 "Цены в регистре сведений, автоподстановка, расчёты и диаграмма",
                 purchase_prices_template,
                 False,
             ),
             (
                 "Открыть пример «Товары и накладные»",
+                "Склад · Регистры",
                 "Приход и расход, регистр накопления Stock, остатки и печать",
                 invoice_template,
                 False,
             ),
             (
                 "Открыть пример «Согласование накладных»",
+                "Маршруты · Роли",
                 "Маршрут статусов Workflow, роли доступа и запрет проведения черновика",
                 approval_template,
                 False,
             ),
             (
                 "Открыть пример «Цели и задачи»",
+                "Быстрый старт",
                 "Простой старт: справочники с иерархией, сроки, напоминания и отчёт",
                 goal_template,
                 False,
             ),
         )
-        for idx, (btn_title, desc_text, factory, is_primary) in enumerate(templates):
+        for idx, (btn_title, cat_tag, desc_text, factory, is_primary) in enumerate(templates):
             card = QFrame()
             card.setProperty("panel", True)
             card_l = QVBoxLayout(card)
             card_l.setContentsMargins(12, 10, 12, 10)
             card_l.setSpacing(6)
+            tag_lbl = QLabel(cat_tag)
+            tag_lbl.setProperty("badge", True)
+            tag_lbl.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+            card_l.addWidget(tag_lbl)
             btn = QPushButton(btn_title)
             if is_primary:
                 btn.setProperty("primary", True)
@@ -1370,10 +1612,9 @@ class StudioWindow(QMainWindow):
         return panel
 
     def _open_guide(self) -> None:
-        local = Path(__file__).resolve().parent.parent / "docs" / "index.html"
-        url = QUrl.fromLocalFile(str(local)) if local.is_file() else QUrl("https://leokud.github.io/decui/")
-        if not QDesktopServices.openUrl(url):
-            self.statusBar().showMessage(f"Откройте учебник в браузере: {url.toDisplayString()}")
+        target = local_docs_path()
+        if not target.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(target))):
+            QMessageBox.information(self, "Справка DECUI", f"Откройте локальную справку:\n{_docs_fallback()}")
 
     def _shortcut(self, title, keys, slot) -> None:
         action = QAction(title, self)
@@ -1389,14 +1630,25 @@ class StudioWindow(QMainWindow):
         self.setStyleSheet(studio_stylesheet(self._theme))
         for ed in (self.code, self.form_designer.form_code_editor, self.imports, self.logic, self.source):
             ed.set_theme(self._theme)
+        self.form_designer.set_theme(self._theme)
+        self.overview.set_theme(self._theme)
+        if hasattr(self, "_entity_delegate"):
+            self._entity_delegate.set_theme(self._theme)
+            self.entities.viewport().update()
         muted = "#9da0a8" if self._theme == "dark" else "#566577"
         self.numbering_sample.setStyleSheet(f"color: {muted}; font-size: 12px;")
-        self.form_designer.empty_hint.setStyleSheet(f"color: {muted}; padding: 16px;")
+        for button, icon_name, tone in self._themed_icons:
+            button.setIcon(studio_icon(icon_name, theme=self._theme, tone=tone))
+        if hasattr(self, "_filter_action"):
+            self._filter_action.setIcon(studio_icon("search", theme=self._theme, tone="muted"))
+        if hasattr(self, "_tab_icon_specs"):
+            for idx, (icon_name, tone, _tip) in enumerate(self._tab_icon_specs):
+                self.tabs.setTabIcon(idx, studio_icon(icon_name, theme=self._theme, tone=tone))
         if hasattr(self, "_theme_action"):
             next_label = "Светлая" if self._theme == "dark" else "PyCharm Dark"
             self._theme_action.setText(f"Переключить тему на {next_label} (Ctrl+Alt+T)")
         if hasattr(self, "_theme_btn"):
-            self._theme_btn.setText("☀" if self._theme == "dark" else "🌙")
+            self._theme_btn.setIcon(studio_icon("sun" if self._theme == "dark" else "moon", theme=self._theme))
             self._theme_btn.setToolTip(
                 "Переключить на светлую тему (Ctrl+Alt+T)"
                 if self._theme == "dark"
@@ -2035,6 +2287,10 @@ class StudioWindow(QMainWindow):
                 continue
             item = QListWidgetItem(_kind_badge_icon(entity.kind), entity.label or "Без подписи")
             item.setData(Qt.ItemDataRole.UserRole, idx)
+            item.setData(
+                Qt.ItemDataRole.UserRole + 1,
+                (entity.name, entity.section, len(entity.fields), len(entity.table_parts), entity.kind),
+            )
             item.setToolTip(
                 f"{entity.kind}: {entity.name}\n"
                 f"Раздел меню: {entity.section or 'по умолчанию'}\n"
@@ -2044,6 +2300,10 @@ class StudioWindow(QMainWindow):
             if idx == select_index:
                 selected_row = self.entities.count() - 1
         self.entities.blockSignals(False)
+        if hasattr(self, "_entity_count_label"):
+            total = len(self.project.entities)
+            shown = self.entities.count()
+            self._entity_count_label.setText(f"{shown} / {total}" if needle and shown != total else str(total))
         if selected_row >= 0:
             self.entities.setCurrentRow(selected_row)
             self._select(selected_row)
@@ -2370,11 +2630,34 @@ class StudioWindow(QMainWindow):
         header.blockSignals(blocked)
         if self.current is None:
             return
+        is_dark = self._theme == "dark"
+        type_colors = {
+            "String": "#6ea8fe" if is_dark else "#1d4ed8",
+            "Integer": "#2aacb8" if is_dark else "#0e7490",
+            "Decimal": "#6aab73" if is_dark else "#15803d",
+            "Boolean": "#cf8e6d" if is_dark else "#92431d",
+            "Date": "#c084fc" if is_dark else "#6d28d9",
+            "DateTime": "#c084fc" if is_dark else "#6d28d9",
+            "Time": "#c084fc" if is_dark else "#6d28d9",
+            "Choice": "#fbbf24" if is_dark else "#b45309",
+            "Ref": "#6ee7b7" if is_dark else "#126155",
+        }
         for row, item in enumerate(self._field_list()):
             self.fields.insertRow(row)
-            values = (item.name, item.label, item.kind, "Да" if item.required else "Нет", _field_summary(item))
+            req_text = "✓ Да" if item.required else "—"
+            values = (item.name, item.label, item.kind, req_text, _field_summary(item))
             for col, value in enumerate(values):
-                self.fields.setItem(row, col, QTableWidgetItem(value))
+                cell = QTableWidgetItem(value)
+                if col == 2 and value in type_colors:
+                    cell.setForeground(QColor(type_colors[value]))
+                    font = cell.font()
+                    font.setWeight(QFont.Weight.DemiBold)
+                    cell.setFont(font)
+                elif col == 3:
+                    cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if item.required:
+                        cell.setForeground(QColor("#6ee7b7" if is_dark else "#15803d"))
+                self.fields.setItem(row, col, cell)
 
     def _field_order_changed(self, _logical: int, old: int, new: int) -> None:
         fields = self._field_list()
@@ -2438,47 +2721,11 @@ class StudioWindow(QMainWindow):
         layout = FieldLayout(panel)
         rows: dict[str, tuple[StudioField, Field, QWidget, QFormLayout]] = {}
 
-        def safe_int(raw: str) -> int | None:
-            try:
-                return int(raw.strip()) if raw.strip() else None
-            except ValueError:
-                return None
-
-        def safe_dec(raw: str) -> Decimal | None:
-            try:
-                val = Decimal(raw.strip()) if raw.strip() else None
-                return val if val is not None and val.is_finite() else None
-            except (InvalidOperation, ValueError):
-                return None
-
         for item in fields:
             label = QLabel((item.label or item.name or "Новое поле") + (" *:" if item.required or item.required_when_visible else ":"))
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
-            if item.kind == "Ref":
-                field: Field = Ref(item.target, item.label, read_only=item.read_only)
-            elif item.kind == "Choice":
-                options = [part.strip() for part in item.choices.split(",") if part.strip()]
-                field = Choice(
-                    item.label, choices=[(option, option) for option in options],
-                    multi=item.multi, read_only=item.read_only,
-                )
-            elif item.kind == "String":
-                field = String(item.label, multiline=item.multiline, max_length=item.max_length, read_only=item.read_only)
-            elif item.kind == "Integer":
-                field = Integer(
-                    item.label, min_value=safe_int(item.min_value), max_value=safe_int(item.max_value),
-                    read_only=item.read_only,
-                )
-            elif item.kind == "Decimal":
-                field = DecimalField(
-                    item.label, precision=max(1, item.precision), scale=max(0, min(item.scale, item.precision)),
-                    min_value=safe_dec(item.min_value), max_value=safe_dec(item.max_value),
-                    currency=item.currency.strip() or None, read_only=item.read_only,
-                )
-            else:
-                constructors = {"Boolean": Boolean, "Date": Date, "DateTime": DateTime, "Time": Time}
-                field = constructors[item.kind](item.label, read_only=item.read_only)
+            field = _make_preview_field(item)
             control = create_editor(field)
             label.setBuddy(control)
             section = layout.section(item.form_tab.strip(), item.form_group.strip())
@@ -2742,7 +2989,7 @@ class StudioWindow(QMainWindow):
         related = QLineEdit(item.related_list)
         related.setPlaceholderText("Название вкладки в карточке целевого объекта")
         choices = QLineEdit(item.choices)
-        choices.setPlaceholderText("Например: Новая, В работе, Готово")
+        choices.setPlaceholderText("Например: Новая, В работе, Готово (или NEW: Новая, DONE: Готово)")
         multi_choice = QCheckBox("Разрешить выбор нескольких вариантов")
         multi_choice.setChecked(item.multi)
         choice_filter = QLineEdit(", ".join(f"{key}={value}" for key, value in item.choice_filter.items()))
@@ -3041,11 +3288,7 @@ class StudioWindow(QMainWindow):
                     filters[key] = value
             draft = edited_field()
             if draft.kind == "Choice" and draft.default.strip():
-                options = [
-                    opt.strip().partition(": ")[0].strip() if ": " in opt else opt.strip()
-                    for opt in draft.choices.split(",")
-                    if opt.strip()
-                ]
+                options = [code for code, _ in parse_choice_options(draft.choices)]
                 if not draft.multi and draft.default.strip() not in options:
                     QMessageBox.warning(
                         dialog, "Значение по умолчанию",
@@ -3054,11 +3297,11 @@ class StudioWindow(QMainWindow):
                     default.setFocus()
                     return
                 if draft.multi:
-                    bad = [part.strip() for part in draft.default.split(",") if part.strip() and part.strip() not in options]
+                    bad = [part.strip() for part in draft.default.split("|") if part.strip() and part.strip() not in options]
                     if bad:
                         QMessageBox.warning(
                             dialog, "Значение по умолчанию",
-                            f"Неизвестный вариант по умолчанию: {', '.join(bad)}.",
+                            f"Неизвестный вариант по умолчанию: {', '.join(bad)} (несколько вариантов указывайте через |).",
                         )
                         default.setFocus()
                         return
@@ -3730,6 +3973,9 @@ class StudioWindow(QMainWindow):
                         for rule in entity.movements:
                             if rule.register == config.name:
                                 rule.register = saved_register.name
+                        for validation in entity.validations:
+                            if validation.kind == "balance" and validation.register == config.name:
+                                validation.register = saved_register.name
                 self._show_movements()
             self._show_registers()
             self._refresh_app_pickers()
@@ -4960,7 +5206,11 @@ class StudioWindow(QMainWindow):
         return self.project, (self.source.toPlainText() if self._source_edit_mode else None)
 
     def _on_lsp_status(self, ready: bool, message: str) -> None:
-        self.lsp_status_label.setText(f"LSP: {message}" if ready else f"LSP: {message}")
+        self.lsp_status_label.setText(message if message.startswith("LSP:") else f"LSP: {message}")
+        pill = "ok" if ready else ("off" if "отключ" in message.lower() or "останов" in message.lower() else "warn")
+        self.lsp_status_label.setProperty("statusPill", pill)
+        self.lsp_status_label.style().unpolish(self.lsp_status_label)
+        self.lsp_status_label.style().polish(self.lsp_status_label)
 
     def _update_cursor_indicator(self, line: int, col: int) -> None:
         self.cursor_status_label.setText(f"Стр {line}, Кол {col}")
@@ -5171,8 +5421,14 @@ class StudioWindow(QMainWindow):
 
     def _update_window_title(self) -> None:
         name = self.path.name if self.path is not None else self.project.title or "Новый проект"
-        dirty = "*" if (self._dirty or repr(self.project) != self.saved) else ""
+        is_dirty = bool(self._dirty or repr(self.project) != self.saved)
+        dirty = "*" if is_dirty else ""
         self.setWindowTitle(f"DECUI Studio — {name}{dirty}")
+        if hasattr(self, "_save_btn"):
+            self._save_btn.setText("Сохранить *" if is_dirty else "Сохранить")
+            self._save_btn.setProperty("saveDirty", is_dirty)
+            self._save_btn.style().unpolish(self._save_btn)
+            self._save_btn.style().polish(self._save_btn)
 
     def _remember_recent(self, path: Path) -> None:
         if os.environ.get("PYTEST_CURRENT_TEST"):
@@ -5349,6 +5605,24 @@ class StudioWindow(QMainWindow):
                 self._error(exc)
                 return
             self.statusBar().showMessage(f"Проект экспортирован в {entry.parent} (app.py + test_app.py)")
+
+    def export_description(self) -> None:
+        self._store()
+        folder = self.path.parent if self.path is not None else (self._project_dir or Path.cwd())
+        dialog = QFileDialog(self, "Экспорт описания проекта", str(folder), "Текстовые файлы (*.txt)")
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setDefaultSuffix("txt")
+        dialog.selectFile(DESCRIPTION_FILENAME)
+        try:
+            if not dialog.exec():
+                return
+            filename = Path(dialog.selectedFiles()[0])
+            filename.write_text(self.project.describe(), encoding="utf-8")
+            self.statusBar().showMessage(f"Описание сохранено в {filename}")
+        except OSError as exc:
+            self._error(exc)
+        finally:
+            dialog.deleteLater()
 
     def _resolve_working_db(self) -> Path | None:
         raw = self.working_db.text().strip() or self.project.working_db.strip()

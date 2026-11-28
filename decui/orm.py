@@ -1009,7 +1009,7 @@ class Database:
             self._remember_entity_for_rollback(document)
             document.check_sequence(self)
             for name, command in document._meta.commands.items():
-                if command.name in ("Провести", "Submit", "Post") or command.func.__name__ in ("post", "submit"):
+                if command.is_posting:
                     if not self.allows_command(type(document), name):
                         raise PermissionError("Команда проведения недоступна для текущей роли.")
                     command.execute(document)
@@ -1064,6 +1064,33 @@ class Database:
 
     def can_post(self, entity: Entity) -> bool:
         return self.can_edit(entity) and self.allows(type(entity), "post") and not self.masked_fields(type(entity))
+
+    def ensure_no_overlap(
+        self, entity: Entity, key: str, start: str, end: str, *, message: str = "",
+    ) -> None:
+        """Reject incomplete or overlapping half-open intervals for the same key."""
+        key_value, start_value, end_value = (entity._data.get(name) for name in (key, start, end))
+        fields = entity._meta.fields
+        if key_value in (None, "") or start_value is None or end_value is None:
+            raise ValueError(f"Заполните «{fields[key].display_name}», «{fields[start].display_name}» и «{fields[end].display_name}».")
+        start_value = _coerce_to_db(fields[start], start_value)
+        end_value = _coerce_to_db(fields[end], end_value)
+        if start_value >= end_value:
+            raise ValueError(f"«{fields[end].display_name}» должно быть позже «{fields[start].display_name}».")
+        model = self._get_entity_model(type(entity))
+        if model is None:
+            raise ValueError(f"Модель «{entity._meta.verbose_name}» недоступна.")
+        # Check all reservations, including records hidden from this user.
+        with self.session() as sess:
+            query = sess.query(model.id).filter(
+                getattr(model, key) == _coerce_to_db(fields[key], key_value),
+                getattr(model, start) < end_value,
+                getattr(model, end) > start_value,
+            )
+            if entity.id is not None:
+                query = query.filter(model.id != entity.id)
+            if query.first() is not None:
+                raise ValueError(message or f"Интервал уже занят. Проверьте «{fields[key].display_name}» и выберите другое время.")
 
     def _register_query(self, sess: Session, model: Any, *, write: bool = False) -> Any:
         query = sess.query(model)

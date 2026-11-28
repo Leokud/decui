@@ -5,12 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>DECUI — Пошаговое интерактивное руководство</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📦</text></svg>">
-  
+
   <!-- Prism.js for syntax highlighting -->
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <!-- The offline tutorial uses inline code styles in its place. -->
 
   <style>
     :root {
@@ -415,10 +412,11 @@
       background: rgba(255, 255, 255, 0.25);
     }
 
-    pre[class*="language-"] {
+    .code-container pre {
       margin: 0;
       border-radius: 0;
       background: #14171d !important;
+      color: #e5e9f0;
       padding: 16px 20px;
       font-size: 0.9rem;
       line-height: 1.5;
@@ -822,7 +820,7 @@
       <button class="mobile-menu-btn" onclick="toggleSidebar()">☰ Меню</button>
       <a href="#step-0" class="brand">
         <span>📦 DECUI</span>
-        <span class="brand-badge">Tutorial v0.3.0</span>
+        <span class="brand-badge">Tutorial v0.4.0</span>
       </a>
     </div>
     <div class="header-actions">
@@ -1065,7 +1063,7 @@ class Product(MasterData):
 
 
 if __name__ == &quot;__main__&quot;:
-    app = ERPApplication(title=&quot;Учёт товаров&quot;, db_path=&quot;data.sqlite3&quot;, start=Product)
+    app = ERPApplication(title=&quot;Учёт товаров&quot;, db_path=&quot;data.sqlite3&quot;, start=Product, app_id='warehouse')
     raise SystemExit(app.run())</code></pre>
           </div>
         </details>
@@ -1382,7 +1380,7 @@ order.Items.add(product=product.id, quantity=2, price=Decimal("12.50"))
 
         <h2>Как описывать бизнес-логику и проверки (Валидация, @action, Исключения)</h2>
         <p>Бизнес-логика в DECUI пишется на чистом Python прямо в методах сущности. Достаточно добавить декоратор <code>@action("Текст кнопки")</code>:</p>
-        
+
         <div class="code-container">
           <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
           <pre><code class="language-python">import datetime
@@ -1402,7 +1400,7 @@ class TaskOrder(Transaction):
         # и покажет красивое диалоговое окно пользователю!
         if self.status == "Завершена":
             raise ValueError("Задача уже завершена ранее!")
-            
+
         self.status = "Завершена"
 
     # 2. Арифметика дат и времени в логике
@@ -1486,6 +1484,9 @@ for s in stocks:
     print(f"Товар #{s['product']}: остаток {s['quantity']} шт.")
 </code></pre>
         </div>
+        <p>В Python вызов <code>ensure_positive_balance(db, StockLedger, dimensions, "quantity", required_qty)</code>
+          проверяет доступный остаток и сообщает требуемое и доступное количество при нехватке.
+          В Studio для проверки при проведении используйте «Контроль отрицательных остатков».</p>
 
         <div class="step-footer">
           <button class="btn btn-secondary" onclick="goToStep(3)">⬅ Назад</button>
@@ -1882,6 +1883,12 @@ decui run my_orders</code></pre>
           Оба шаблона создают <code>.gitignore</code> для локальных баз SQLite, кэшей и результатов сборки.</p>
         <p>Если целевая модель ссылки отсутствует, <code>decui check</code> показывает её имя и путь к месту использования,
           например <code>SalesOrder.Items.product</code>. Проверка охватывает также параметры отчётов и измерения регистров.</p>
+        <p><code>decui check</code> также предупреждает об отсутствии защиты
+          <code>if __name__ == "__main__":</code>, <code>app_id</code> и явной команды проведения для документов с движениями.</p>
+        <p><code>decui docs</code> и F1 в Studio открывают этот учебник из установленного пакета.
+          <code>decui doctor</code> проверяет окружение, SQLite в памяти и пробную сборку PyInstaller.
+          <code>decui describe my_orders -o description.txt</code> сохраняет текстовое описание проекта.
+          В Studio используйте «Действия → Экспорт описания (.txt)» рядом с командой сборки.</p>
         <p>Чтобы выбрать тесты по имени, выполните <code>decui test -k order</code>.
           Флаги pytest можно указывать сразу после <code>decui test</code>.</p>
         <p><a href="#step-7">Команды сборки для Linux и Windows</a>.</p>
@@ -2002,19 +2009,19 @@ products = db.seed([
 from decui import (
     # Ядро приложения и БД
     ERPApplication, Database,
-    
+
     # Сущности и декораторы
     master_data, transaction, line_items, action,
     MasterData, Transaction,
-    
+
     # Регистры
     ledger, history_register,
     Ledger, HistoryRegister, LedgerEntry, Dimension, RefDimension, Metric, Resource,
     get_ledger_balance, get_records, get_latest, set_record,
-    
+
     # Дескрипторы полей
     String, Integer, Decimal as D, Boolean, Date, DateTime, Time, Choice, Ref,
-    
+
     # Отчёты
     report, Report, QueryReport, Column, register_report_rows,
     DateParam, StringParam, IntegerParam, DecimalParam, BooleanParam, RefParam, ChoiceParam,
@@ -2522,7 +2529,7 @@ class Invoice(Transaction):
         # 1. Обход строк
         for row in self.Items:
             row["amount"] = Decimal(str(row.get("quantity") or 0)) * Decimal(str(row.get("price") or 0))
-            
+
         # 2. Быстрый подсчет итога по любой колонке
         self.total = self.Items.total("amount")
 
@@ -2559,7 +2566,7 @@ class ProjectTask(Transaction):
         # Валидация правил: выброс ValueError отменяет сохранение и показывает диалог пользователю
         if self.is_completed:
             raise ValueError("Задача уже завершена!")
-            
+
         self.is_completed = True
         self.post() # Проведение документа
 
@@ -2991,6 +2998,8 @@ uv run --locked decui studio [папка_проекта | app.py | project.decui
 
         <h2>4. Табличные части, расчёты и проверки без кода</h2>
         <p>Над списком полей можно добавить одну или несколько табличных частей и указать им вкладку на форме. Кнопка <b>«Расчёты и проверки…»</b> генерирует методы <code>before_save()</code> и <code>on_validate()</code> без ручного кодирования:</p>
+        <p>Для контроля остатков сначала настройте расходное движение, затем выберите его регистр и ресурс в правиле «Контроль отрицательных остатков». При проведении строки суммируются по измерениям регистра.
+          Для расписания добавьте поле ресурса и два поля даты или времени одного типа, затем задайте их в правиле «Проверка пересечения интервалов». Соседние интервалы могут иметь общую границу.</p>
         <table>
           <thead>
             <tr><th>Раздел</th><th>Правила в конструкторе</th><th>Что генерируется</th></tr>
@@ -3076,14 +3085,16 @@ uv run --locked decui studio [папка_проекта | app.py | project.decui
   </div>
 
   <!-- Scripts -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
-
   <script>
     let currentStep = 1;
     const totalSteps = 12;
-    const completedSteps = new Set(JSON.parse(localStorage.getItem('decui_completed_steps') || '[]'));
+    function loadSetting(key) {
+      try { return localStorage.getItem(key); } catch { return null; }
+    }
+    function saveSetting(key, value) {
+      try { localStorage.setItem(key, value); } catch { /* Local storage may be disabled for file URLs. */ }
+    }
+    const completedSteps = new Set(JSON.parse(loadSetting('decui_completed_steps') || '[]'));
 
     function updateProgress() {
       const percent = Math.round((completedSteps.size / totalSteps) * 100);
@@ -3099,7 +3110,7 @@ uv run --locked decui studio [папка_проекта | app.py | project.decui
           item.querySelector('.nav-step-badge').innerText = index;
         }
       });
-      localStorage.setItem('decui_completed_steps', JSON.stringify([...completedSteps]));
+      saveSetting('decui_completed_steps', JSON.stringify([...completedSteps]));
     }
 
     function goToStep(index, updateHash = true) {
@@ -3140,7 +3151,7 @@ uv run --locked decui studio [папка_проекта | app.py | project.decui
         resultsBox.innerHTML = '';
         return;
       }
-      
+
       const results = [];
       document.querySelectorAll('.step-section').forEach((sec, stepIdx) => {
         const stepTitle = sec.querySelector('h1')?.innerText || `Раздел ${stepIdx}`;
@@ -3199,7 +3210,7 @@ uv run --locked decui studio [папка_проекта | app.py | project.decui
 
     function toggleTheme() {
       document.body.classList.toggle('light');
-      localStorage.setItem('decui_theme', document.body.classList.contains('light') ? 'light' : 'dark');
+      saveSetting('decui_theme', document.body.classList.contains('light') ? 'light' : 'dark');
     }
 
     function toggleSidebar(forceState) {
@@ -3211,7 +3222,7 @@ uv run --locked decui studio [папка_проекта | app.py | project.decui
     }
 
     // Init theme
-    if (localStorage.getItem('decui_theme') === 'light') {
+    if (loadSetting('decui_theme') === 'light') {
       document.body.classList.add('light');
     }
     updateProgress();

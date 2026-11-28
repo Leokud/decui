@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import datetime
 import json
+import math
 import os
 import sqlite3
 import subprocess
@@ -15,7 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QDate, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -1036,10 +1037,16 @@ class ProjectDiagramWidget(QWidget):
     def __init__(self, on_navigate: Callable[[str, str], None]) -> None:
         super().__init__()
         self._on_navigate = on_navigate
+        self._theme = "dark"
         self._boxes: list[tuple[QRectF, str, str, str, str, list[str]]] = []
         self._edges: list[tuple[str, str, str, QColor, Qt.PenStyle]] = []
         self._card_rects: dict[str, QRectF] = {}
         self.setMinimumSize(780, 460)
+
+    def set_theme(self, theme: str) -> None:
+        """Update diagram canvas and card colors for dark or light mode."""
+        self._theme = "dark" if theme == "dark" else "light"
+        self.update()
 
     def refresh(self, project: StudioProject) -> None:
         self._boxes.clear()
@@ -1067,7 +1074,7 @@ class ProjectDiagramWidget(QWidget):
             col_items[3].append((rep.name, rep.title, "Отчёт", "#2d6a3e", "Отчёты", [f"← {rep.entity}"]))
 
         active_cols = [c for c in col_items if c]
-        margin_x, margin_y = 26, 26
+        margin_x, margin_y = 26, 44
         col_w, col_gap, row_gap = 220, 74, 24
         max_h = 420
         for col_idx, cards in enumerate(active_cols):
@@ -1088,18 +1095,18 @@ class ProjectDiagramWidget(QWidget):
             for f in ent.fields + [pf for p in ent.table_parts for pf in p.fields]:
                 if f.kind == "Ref" and f.target in self._card_rects:
                     if f.create_from:
-                        self._edges.append((f.target, ent.name, f.create_from, QColor("#2d6a3e"), Qt.PenStyle.DashLine))
+                        self._edges.append((f.target, ent.name, f.create_from, QColor("#2ea043"), Qt.PenStyle.DashLine))
                     else:
-                        self._edges.append((ent.name, f.target, f.name, QColor("#2563ae"), Qt.PenStyle.SolidLine))
+                        self._edges.append((ent.name, f.target, f.name, QColor("#467ff2"), Qt.PenStyle.SolidLine))
             for mv in ent.movements:
                 if mv.register in self._card_rects:
-                    self._edges.append((ent.name, mv.register, "+" if mv.income else "−", QColor("#b45309"), Qt.PenStyle.SolidLine))
+                    self._edges.append((ent.name, mv.register, "+" if mv.income else "−", QColor("#d97706"), Qt.PenStyle.SolidLine))
             for calc in ent.calculations:
                 if calc.kind == "lookup" and calc.register in self._card_rects:
-                    self._edges.append((calc.register, ent.name, "lookup", QColor("#7c3aed"), Qt.PenStyle.DotLine))
+                    self._edges.append((calc.register, ent.name, "lookup", QColor("#a855f7"), Qt.PenStyle.DotLine))
         for rep in project.reports:
             if rep.entity in self._card_rects:
-                self._edges.append((rep.entity, rep.name, "", QColor("#2d6a3e"), Qt.PenStyle.DotLine))
+                self._edges.append((rep.entity, rep.name, "", QColor("#2ea043"), Qt.PenStyle.DotLine))
         self.update()
 
     def mousePressEvent(self, event) -> None:
@@ -1112,11 +1119,35 @@ class ProjectDiagramWidget(QWidget):
         super().mousePressEvent(event)
 
     def paintEvent(self, _event) -> None:
+        is_dark = self._theme == "dark"
+        canvas_bg = QColor("#1e1f22") if is_dark else QColor("#f8fafd")
+        card_bg = QColor("#25272b") if is_dark else QColor("#ffffff")
+        card_border = QColor("#393b40") if is_dark else QColor("#cbd6e6")
+        body_text = QColor("#dfe1e5") if is_dark else QColor("#243c5d")
+        muted_text = QColor("#9da0a8") if is_dark else QColor("#65748a")
+
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor("#f8fafd"))
+        painter.fillRect(self.rect(), canvas_bg)
+
+        # Legend bar at top
+        legend_items = (
+            ("Ссылка (Ref)", QColor("#467ff2"), Qt.PenStyle.SolidLine),
+            ("На основании", QColor("#2ea043"), Qt.PenStyle.DashLine),
+            ("Движения", QColor("#d97706"), Qt.PenStyle.SolidLine),
+            ("Lookup / Отчёт", QColor("#a855f7"), Qt.PenStyle.DotLine),
+        )
+        lx = 26
+        painter.setFont(QFont("", 8))
+        for leg_label, leg_color, leg_style in legend_items:
+            painter.setPen(QPen(leg_color, 1.8, leg_style))
+            painter.drawLine(lx, 18, lx + 20, 18)
+            painter.setPen(muted_text)
+            painter.drawText(lx + 26, 22, leg_label)
+            lx += 26 + painter.fontMetrics().horizontalAdvance(leg_label) + 18
+
         if not self._boxes:
-            painter.setPen(QColor("#65748a"))
+            painter.setPen(muted_text)
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Добавьте объекты для построения схемы связей")
             painter.end()
             return
@@ -1125,7 +1156,7 @@ class ProjectDiagramWidget(QWidget):
         for src_key, dst_key, label, color, style in self._edges:
             src_r = self._card_rects.get(src_key)
             dst_r = self._card_rects.get(dst_key)
-            if src_r is None or dst_r is None:
+            if src_r is None or dst_r is None or src_key == dst_key:
                 continue
             if src_r.center().x() <= dst_r.center().x():
                 p1 = QPointF(src_r.right(), src_r.center().y())
@@ -1133,18 +1164,29 @@ class ProjectDiagramWidget(QWidget):
             else:
                 p1 = QPointF(src_r.left(), src_r.center().y())
                 p2 = QPointF(dst_r.right(), dst_r.center().y())
-            if src_key == dst_key:
-                continue
-            pen = QPen(color, 1.6, style)
+            pen = QPen(color, 1.7, style)
             painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
             path = QPainterPath(p1)
             dx = (p2.x() - p1.x()) * 0.45
-            path.cubicTo(p1.x() + dx, p1.y(), p2.x() - dx, p2.y(), p2.x(), p2.y())
+            c2 = QPointF(p2.x() - dx, p2.y())
+            path.cubicTo(p1.x() + dx, p1.y(), c2.x(), c2.y(), p2.x(), p2.y())
             painter.drawPath(path)
+
+            # Directional arrowhead at p2
+            angle = math.atan2(p2.y() - c2.y(), p2.x() - c2.x())
+            arrow_len = 7.0
+            a1 = QPointF(p2.x() - arrow_len * math.cos(angle - math.pi / 6), p2.y() - arrow_len * math.sin(angle - math.pi / 6))
+            a2 = QPointF(p2.x() - arrow_len * math.cos(angle + math.pi / 6), p2.y() - arrow_len * math.sin(angle + math.pi / 6))
+            painter.setBrush(color)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawPolygon(QPolygonF([p2, a1, a2]))
+
             if label:
                 mid = path.pointAtPercent(0.5)
+                painter.setPen(color)
                 painter.setFont(QFont("", 8))
-                painter.drawText(int(mid.x() - 35), int(mid.y() - 12), 70, 16, Qt.AlignmentFlag.AlignCenter, label)
+                painter.drawText(int(mid.x() - 40), int(mid.y() - 14), 80, 16, Qt.AlignmentFlag.AlignCenter, label)
 
         # Draw cards
         title_font = QFont("", 10, QFont.Weight.Bold)
@@ -1152,8 +1194,8 @@ class ProjectDiagramWidget(QWidget):
         body_font = QFont("", 9)
         fm = QFontMetrics(body_font)
         for rect, key, title, subtitle, color, lines in self._boxes:
-            painter.setPen(QPen(QColor("#cbd6e6"), 1.2))
-            painter.setBrush(QColor("#ffffff"))
+            painter.setPen(QPen(card_border, 1.2))
+            painter.setBrush(card_bg)
             painter.drawRoundedRect(rect, 8, 8)
             hdr = QRectF(rect.x(), rect.y(), rect.width(), 42)
             painter.setBrush(QColor(color))
@@ -1165,7 +1207,7 @@ class ProjectDiagramWidget(QWidget):
             painter.drawText(QRectF(rect.x() + 10, rect.y() + 5, rect.width() - 20, 18), Qt.AlignmentFlag.AlignLeft, title)
             painter.setFont(sub_font)
             painter.drawText(QRectF(rect.x() + 10, rect.y() + 23, rect.width() - 20, 15), Qt.AlignmentFlag.AlignLeft, f"{subtitle} · {key}")
-            painter.setPen(QColor("#243c5d"))
+            painter.setPen(body_text)
             painter.setFont(body_font)
             for idx, line in enumerate(lines):
                 elided = fm.elidedText(line, Qt.TextElideMode.ElideRight, int(rect.width() - 20))
@@ -1174,7 +1216,7 @@ class ProjectDiagramWidget(QWidget):
 
 
 class CalculationsValidationsDialog(QDialog):
-    """Visual designer for StudioCalculation (before_save) and StudioValidation (on_validate) rules."""
+    """Visual designer for calculation, saving, and posting rules."""
 
     def __init__(self, parent: QWidget | None, entity: StudioEntity, project: StudioProject) -> None:
         super().__init__(parent)
@@ -1192,8 +1234,9 @@ class CalculationsValidationsDialog(QDialog):
         # Tab 1: Calculations
         calc_page = QWidget()
         calc_layout = QVBoxLayout(calc_page)
-        calc_layout.addWidget(QLabel("Правила автоматически генерируют before_save() для пересчёта строк, итогов и подстановки цен."))
+        calc_layout.addWidget(QLabel("Правила автоматически генерируют before_save() для пересчёта строк, итогов и подстановки цен. Двойной щелчок — изменить."))
         self.calc_list = QListWidget()
+        self.calc_list.itemDoubleClicked.connect(lambda _item: self._edit_selected_calc())
         calc_layout.addWidget(self.calc_list, 1)
         calc_btns = QHBoxLayout()
         for label, kind in (
@@ -1203,9 +1246,13 @@ class CalculationsValidationsDialog(QDialog):
             ("+ Формула шапки", "header_formula"),
         ):
             btn = QPushButton(label)
-            btn.clicked.connect(lambda _c=False, k=kind: self._add_calc(k))
+            btn.clicked.connect(lambda _c=False, k=kind: self._open_calc_dialog(k))
             calc_btns.addWidget(btn)
+        edit_calc = QPushButton("Изменить")
+        edit_calc.clicked.connect(self._edit_selected_calc)
+        calc_btns.addWidget(edit_calc)
         del_calc = QPushButton("Удалить")
+        del_calc.setProperty("danger", True)
         del_calc.clicked.connect(self._remove_calc)
         calc_btns.addWidget(del_calc)
         calc_btns.addStretch()
@@ -1215,8 +1262,9 @@ class CalculationsValidationsDialog(QDialog):
         # Tab 2: Validations
         val_page = QWidget()
         val_layout = QVBoxLayout(val_page)
-        val_layout.addWidget(QLabel("Проверки выполняются перед сохранением и показывают понятное сообщение об ошибке."))
+        val_layout.addWidget(QLabel("Проверки выполняются перед сохранением и показывают понятное сообщение об ошибке. Двойной щелчок — изменить."))
         self.val_list = QListWidget()
+        self.val_list.itemDoubleClicked.connect(lambda _item: self._edit_selected_val())
         val_layout.addWidget(self.val_list, 1)
         val_btns = QHBoxLayout()
         for label, kind in (
@@ -1225,13 +1273,29 @@ class CalculationsValidationsDialog(QDialog):
             ("+ Сравнение полей", "compare"),
         ):
             btn = QPushButton(label)
-            btn.clicked.connect(lambda _c=False, k=kind: self._add_val(k))
+            btn.clicked.connect(lambda _c=False, k=kind: self._open_val_dialog(k))
             val_btns.addWidget(btn)
+        edit_val = QPushButton("Изменить")
+        edit_val.clicked.connect(self._edit_selected_val)
+        val_btns.addWidget(edit_val)
         del_val = QPushButton("Удалить")
+        del_val.setProperty("danger", True)
         del_val.clicked.connect(self._remove_val)
         val_btns.addWidget(del_val)
         val_btns.addStretch()
         val_layout.addLayout(val_btns)
+        business_btns = QHBoxLayout()
+        for label, kind in (
+            ("Контроль отрицательных остатков", "balance"),
+            ("Проверка пересечения интервалов", "overlap"),
+        ):
+            button = QPushButton(label)
+            button.clicked.connect(lambda _checked=False, k=kind: self._open_val_dialog(k))
+            if kind == "balance":
+                button.setEnabled(entity.kind == "Документ")
+            business_btns.addWidget(button)
+        business_btns.addStretch()
+        val_layout.addLayout(business_btns)
         tabs.addTab(val_page, "Проверки")
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -1265,6 +1329,10 @@ class CalculationsValidationsDialog(QDialog):
                 self.val_list.addItem(f"[Не пусто] {v.target}: {v.message or 'обязательны строки'}")
             elif v.kind == "unique_rows":
                 self.val_list.addItem(f"[Уникально] {v.target}.{v.column}: {v.message or 'без повторов'}")
+            elif v.kind == "balance":
+                self.val_list.addItem(f"[Остатки при проведении] {v.register}.{v.resource}")
+            elif v.kind == "overlap":
+                self.val_list.addItem(f"[Интервалы] {v.target}: {v.column} — {v.other}")
             else:
                 self.val_list.addItem(f"[Сравнение] {v.target} {v.operator} {v.other}: {v.message}")
 
@@ -1280,11 +1348,23 @@ class CalculationsValidationsDialog(QDialog):
             self._validations.pop(row)
             self._refresh_lists()
 
-    def _add_calc(self, kind: str) -> None:
+    def _edit_selected_calc(self) -> None:
+        row = self.calc_list.currentRow()
+        if 0 <= row < len(self._calculations):
+            self._open_calc_dialog(self._calculations[row].kind, row=row)
+
+    def _edit_selected_val(self) -> None:
+        row = self.val_list.currentRow()
+        if 0 <= row < len(self._validations):
+            self._open_val_dialog(self._validations[row].kind, row=row)
+
+    def _open_calc_dialog(self, kind: str, *, row: int | None = None) -> None:
+        existing = self._calculations[row] if row is not None else None
         dlg = QDialog(self)
-        dlg.setWindowTitle("Новое вычисление")
+        dlg.setWindowTitle("Изменить вычисление" if existing is not None else "Новое вычисление")
         dlg.resize(480, 320)
         form = QFormLayout(dlg)
+        created_calc: StudioCalculation | None = None
         if kind == "row_formula":
             if not self._entity.table_parts:
                 QMessageBox.information(self, "Вычисления", "Сначала добавьте табличную часть.")
@@ -1307,7 +1387,15 @@ class CalculationsValidationsDialog(QDialog):
                     right_edit.addItem(f.name)
 
             part_box.currentIndexChanged.connect(load_cols)
+            if existing is not None:
+                part_box.setCurrentIndex(max(0, part_box.findData(existing.source_part or existing.target.partition(".")[0])))
             load_cols()
+            if existing is not None:
+                _, _, t_col = existing.target.partition(".")
+                target_box.setCurrentIndex(max(0, target_box.findData(t_col or existing.target)))
+                left_box.setCurrentIndex(max(0, left_box.findData(existing.left)))
+                op_box.setCurrentText(existing.operator)
+                right_edit.setCurrentText(existing.right)
             form.addRow("Таблица", part_box)
             form.addRow("Целевая колонка", target_box)
             form.addRow("Левый операнд", left_box)
@@ -1319,14 +1407,14 @@ class CalculationsValidationsDialog(QDialog):
             btns.rejected.connect(dlg.reject)
             if dlg.exec() and target_box.currentData() and left_box.currentData():
                 p_name = part_box.currentData()
-                self._calculations.append(StudioCalculation(
+                created_calc = StudioCalculation(
                     target=f"{p_name}.{target_box.currentData()}",
                     kind="row_formula",
                     source_part=p_name,
                     left=left_box.currentData(),
                     operator=op_box.currentText(),
                     right=right_edit.currentText().strip(),
-                ))
+                )
         elif kind == "table_total":
             if not self._entity.table_parts:
                 QMessageBox.information(self, "Вычисления", "Сначала добавьте табличную часть.")
@@ -1350,7 +1438,13 @@ class CalculationsValidationsDialog(QDialog):
                         col_box.addItem(f"{f.label} ({f.name})", f.name)
 
             part_box.currentIndexChanged.connect(load_part_cols)
+            if existing is not None:
+                target_box.setCurrentIndex(max(0, target_box.findData(existing.target)))
+                part_box.setCurrentIndex(max(0, part_box.findData(existing.source_part)))
+                op_box.setCurrentText(existing.operator)
             load_part_cols()
+            if existing is not None:
+                col_box.setCurrentIndex(max(0, col_box.findData(existing.left)))
             form.addRow("Поле итога в шапке", target_box)
             form.addRow("Таблица", part_box)
             form.addRow("Функция", op_box)
@@ -1360,13 +1454,13 @@ class CalculationsValidationsDialog(QDialog):
             btns.accepted.connect(dlg.accept)
             btns.rejected.connect(dlg.reject)
             if dlg.exec() and target_box.currentData():
-                self._calculations.append(StudioCalculation(
+                created_calc = StudioCalculation(
                     target=target_box.currentData(),
                     kind="table_total",
                     source_part=part_box.currentData(),
                     left=col_box.currentData() or "",
                     operator=op_box.currentText(),
-                ))
+                )
         elif kind == "header_formula":
             nums_hdr = [f for f in self._entity.fields if f.kind in ("Integer", "Decimal")]
             if not nums_hdr:
@@ -1379,6 +1473,11 @@ class CalculationsValidationsDialog(QDialog):
                 target_box.addItem(f.label, f.name)
                 left_box.addItem(f.label, f.name)
                 right_edit.addItem(f.name)
+            if existing is not None:
+                target_box.setCurrentIndex(max(0, target_box.findData(existing.target)))
+                left_box.setCurrentIndex(max(0, left_box.findData(existing.left)))
+                op_box.setCurrentText(existing.operator)
+                right_edit.setCurrentText(existing.right)
             form.addRow("Целевое поле", target_box)
             form.addRow("Левый операнд", left_box)
             form.addRow("Операция", op_box)
@@ -1388,13 +1487,13 @@ class CalculationsValidationsDialog(QDialog):
             btns.accepted.connect(dlg.accept)
             btns.rejected.connect(dlg.reject)
             if dlg.exec() and target_box.currentData():
-                self._calculations.append(StudioCalculation(
+                created_calc = StudioCalculation(
                     target=target_box.currentData(),
                     kind="header_formula",
                     left=left_box.currentData(),
                     operator=op_box.currentText(),
                     right=right_edit.currentText().strip(),
-                ))
+                )
         elif kind == "lookup":
             info_regs = [r for r in self._project.registers if r.kind == "Сведения"]
             if not info_regs:
@@ -1402,7 +1501,7 @@ class CalculationsValidationsDialog(QDialog):
                 return
             reg_box, res_box, part_box, target_box, date_box = QComboBox(), QComboBox(), QComboBox(), QComboBox(), QComboBox()
             only_empty = QCheckBox("Заполнять только если поле пустое / 0")
-            only_empty.setChecked(True)
+            only_empty.setChecked(existing.only_if_empty if existing is not None else True)
             for r in info_regs:
                 reg_box.addItem(r.name, r.name)
             part_box.addItem("Шапка объекта", "")
@@ -1448,12 +1547,21 @@ class CalculationsValidationsDialog(QDialog):
                         if movement_compatible(m, fdef):
                             origin = "Строка" if fk.startswith("row:") else "Шапка"
                             box.addItem(f"{origin} · {fdef.label}", fk)
+                    if existing is not None and m.name in existing.dimension_map:
+                        box.setCurrentIndex(max(0, box.findData(existing.dimension_map[m.name])))
                     dim_table.setCellWidget(idx, 1, box)
                     dim_combos[m.name] = box
 
             reg_box.currentIndexChanged.connect(refresh_lookup)
             part_box.currentIndexChanged.connect(refresh_lookup)
+            if existing is not None:
+                reg_box.setCurrentIndex(max(0, reg_box.findData(existing.register)))
+                part_box.setCurrentIndex(max(0, part_box.findData(existing.source_part)))
+                date_box.setCurrentIndex(max(0, date_box.findData(existing.date_field)))
             refresh_lookup()
+            if existing is not None:
+                res_box.setCurrentIndex(max(0, res_box.findData(existing.resource)))
+                target_box.setCurrentIndex(max(0, target_box.findData(existing.target)))
             form.addRow("Регистр сведений", reg_box)
             form.addRow("Ресурс (значение)", res_box)
             form.addRow("Куда подставлять", part_box)
@@ -1466,7 +1574,7 @@ class CalculationsValidationsDialog(QDialog):
             btns.accepted.connect(dlg.accept)
             btns.rejected.connect(dlg.reject)
             if dlg.exec() and target_box.currentData() and res_box.currentData():
-                self._calculations.append(StudioCalculation(
+                created_calc = StudioCalculation(
                     target=target_box.currentData(),
                     kind="lookup",
                     source_part=part_box.currentData() or "",
@@ -1475,24 +1583,35 @@ class CalculationsValidationsDialog(QDialog):
                     date_field=date_box.currentData() or "",
                     dimension_map={k: b.currentData() for k, b in dim_combos.items() if b.currentData()},
                     only_if_empty=only_empty.isChecked(),
-                ))
+                )
+        if created_calc is not None:
+            if row is not None:
+                self._calculations[row] = created_calc
+            else:
+                self._calculations.append(created_calc)
         dlg.deleteLater()
         self._refresh_lists()
 
-    def _add_val(self, kind: str) -> None:
+    def _open_val_dialog(self, kind: str, *, row: int | None = None) -> None:
+        existing = self._validations[row] if row is not None else None
         dlg = QDialog(self)
-        dlg.setWindowTitle("Новая проверка")
+        dlg.setWindowTitle("Изменить проверку" if existing is not None else "Новая проверка")
         dlg.resize(460, 260)
         form = QFormLayout(dlg)
-        msg_edit = QLineEdit()
+        msg_edit = QLineEdit(existing.message if existing is not None else "")
         msg_edit.setPlaceholderText("Текст сообщения при нарушении проверки")
-        if kind in ("require_rows", "unique_rows"):
+        created_val: StudioValidation | None = None
+        if kind in ("balance", "overlap"):
+            created_val = self._business_validation(dlg, form, msg_edit, kind, existing)
+        elif kind in ("require_rows", "unique_rows"):
             if not self._entity.table_parts:
                 QMessageBox.information(self, "Проверки", "Сначала добавьте табличную часть.")
                 return
             part_box = QComboBox()
             for p in self._entity.table_parts:
                 part_box.addItem(p.label, p.name)
+            if existing is not None:
+                part_box.setCurrentIndex(max(0, part_box.findData(existing.target)))
             form.addRow("Таблица", part_box)
             col_box = QComboBox()
             if kind == "unique_rows":
@@ -1504,6 +1623,8 @@ class CalculationsValidationsDialog(QDialog):
 
                 part_box.currentIndexChanged.connect(load_cols)
                 load_cols()
+                if existing is not None:
+                    col_box.setCurrentIndex(max(0, col_box.findData(existing.column)))
                 form.addRow("Колонка без повторов", col_box)
             form.addRow("Сообщение об ошибке", msg_edit)
             btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -1511,12 +1632,12 @@ class CalculationsValidationsDialog(QDialog):
             btns.accepted.connect(dlg.accept)
             btns.rejected.connect(dlg.reject)
             if dlg.exec():
-                self._validations.append(StudioValidation(
+                created_val = StudioValidation(
                     kind=kind,
                     target=part_box.currentData(),
                     column=col_box.currentData() if kind == "unique_rows" else "",
                     message=msg_edit.text().strip(),
-                ))
+                )
         else:
             field_box = QComboBox()
             if self._entity.kind == "Документ":
@@ -1534,6 +1655,10 @@ class CalculationsValidationsDialog(QDialog):
                     if tgt is not None:
                         for rf in tgt.fields:
                             other_box.addItem(f"{f.name}.{rf.name}")
+            if existing is not None:
+                field_box.setCurrentIndex(max(0, field_box.findData(existing.target)))
+                op_box.setCurrentText(existing.operator)
+                other_box.setCurrentText(existing.other)
             form.addRow("Поле", field_box)
             form.addRow("Условие", op_box)
             form.addRow("Другое поле / ref.поле / значение", other_box)
@@ -1543,15 +1668,120 @@ class CalculationsValidationsDialog(QDialog):
             btns.accepted.connect(dlg.accept)
             btns.rejected.connect(dlg.reject)
             if dlg.exec() and field_box.currentData() and other_box.currentText().strip():
-                self._validations.append(StudioValidation(
+                created_val = StudioValidation(
                     kind="compare",
                     target=field_box.currentData(),
                     operator=op_box.currentText(),
                     other=other_box.currentText().strip(),
                     message=msg_edit.text().strip(),
-                ))
+                )
+        if created_val is not None:
+            if row is not None:
+                self._validations[row] = created_val
+            else:
+                self._validations.append(created_val)
         dlg.deleteLater()
         self._refresh_lists()
+
+    def _business_validation(
+        self, dialog: QDialog, form: QFormLayout, message: QLineEdit, kind: str,
+        existing: StudioValidation | None,
+    ) -> StudioValidation | None:
+        rule = StudioValidation(kind=kind)
+        first, second = QComboBox(), QComboBox()
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        if kind == "balance":
+            registers = {
+                register.name: register for register in self._project.registers
+                if register.kind == "Накопление"
+            }
+            mapped: dict[str, set[str]] = {}
+            for movement in self._entity.movements:
+                if not movement.income and movement.register in registers:
+                    mapped.setdefault(movement.register, set()).update(movement.mapping)
+            for name in mapped:
+                if any(m.kind == "Ресурс" and m.name in mapped[name] for m in registers[name].members):
+                    first.addItem(name, name)
+            if not first.count():
+                QMessageBox.information(self, "Контроль остатков", "Сначала настройте расходное движение по регистру накопления.")
+                return None
+            dimensions = QLabel()
+            dimensions.setWordWrap(True)
+
+            def load_resources() -> None:
+                name = first.currentData()
+                members = registers[name].members
+                second.clear()
+                for member in members:
+                    if member.kind == "Ресурс" and member.name in mapped[name]:
+                        second.addItem(f"{member.label} ({member.name})", member.name)
+                dimensions.setText(", ".join(m.label for m in members if m.kind == "Измерение") or "Без измерений")
+
+            first.currentIndexChanged.connect(load_resources)
+            form.addRow("Регистр накопления", first)
+            form.addRow("Ресурс", second)
+            form.addRow("Измерения из движений", dimensions)
+            if existing is not None:
+                first.setCurrentIndex(max(0, first.findData(existing.register)))
+            load_resources()
+            if existing is not None:
+                second.setCurrentIndex(max(0, second.findData(existing.resource)))
+        else:
+            key = QComboBox()
+            fields = list(self._entity.fields)
+            if self._entity.kind == "Документ":
+                fields.append(StudioField("date", "Дата документа", "DateTime"))
+            dates = [f for f in fields if f.kind in ("Date", "DateTime", "Time")]
+            for field in dates:
+                if sum(f.kind == field.kind for f in dates) > 1:
+                    first.addItem(f"{field.label} ({field.name})", field.name)
+            if not first.count() or len(fields) < 3:
+                QMessageBox.information(self, "Проверка интервалов", "Добавьте поле ресурса и два поля даты или времени одного типа.")
+                return None
+            field_types = {field.name: field.kind for field in dates}
+
+            def load_ends() -> None:
+                start = first.currentData()
+                previous = second.currentData()
+                second.clear()
+                for field in dates:
+                    if field.name != start and field.kind == field_types[start]:
+                        second.addItem(f"{field.label} ({field.name})", field.name)
+                second.setCurrentIndex(max(0, second.findData(previous)))
+                load_keys()
+
+            def load_keys() -> None:
+                previous = key.currentData()
+                key.clear()
+                for field in fields:
+                    if field.name not in (first.currentData(), second.currentData()):
+                        key.addItem(f"{field.label} ({field.name})", field.name)
+                key.setCurrentIndex(max(0, key.findData(previous)))
+
+            first.currentIndexChanged.connect(load_ends)
+            second.activated.connect(load_keys)
+            form.addRow("Ключ (ресурс)", key)
+            form.addRow("Начало", first)
+            form.addRow("Окончание", second)
+            if existing is not None:
+                first.setCurrentIndex(max(0, first.findData(existing.column)))
+            load_ends()
+            if existing is not None:
+                second.setCurrentIndex(max(0, second.findData(existing.other)))
+                load_keys()
+                key.setCurrentIndex(max(0, key.findData(existing.target)))
+        form.addRow("Сообщение об ошибке", message)
+        form.addRow(buttons)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        if not dialog.exec():
+            return None
+        if kind == "balance":
+            rule.register, rule.resource = first.currentData(), second.currentData()
+        else:
+            rule.target, rule.column, rule.other = key.currentData(), first.currentData(), second.currentData()
+        rule.message = message.text().strip()
+        return rule
 
 
 class ReportPreviewDialog(QDialog):
@@ -1831,6 +2061,10 @@ class ProjectOverviewWidget(QWidget):
         scroll.setWidget(self.diagram)
         diag_layout.addWidget(scroll, 1)
         tabs.addTab(diagram_page, "Схема связей")
+
+    def set_theme(self, theme: str) -> None:
+        """Update embedded ER diagram theme."""
+        self.diagram.set_theme(theme)
 
     def _save_diagram_png(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Сохранить схему проекта", "schema.png", "PNG (*.png)")

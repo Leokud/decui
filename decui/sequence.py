@@ -6,8 +6,6 @@ import datetime
 from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
-from sqlalchemy.exc import SQLAlchemyError
-
 from .entity import Entity
 from .fields import DateField, DateTimeField
 
@@ -33,6 +31,8 @@ def check_sequence(
     date_field: str = "date",
 ) -> None:
     """Проверить, что документ проводится в хронологическом порядке."""
+    from sqlalchemy.exc import SQLAlchemyError
+
     from .orm import _translate_sql_error
 
     db._check_ready()

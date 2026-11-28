@@ -1,20 +1,104 @@
 from __future__ import annotations
 
 import argparse
+import ast
+import importlib
 import importlib.util
 import os
+import re
 import sqlite3
 import subprocess
 import sys
 import traceback
+import webbrowser
+from contextlib import redirect_stdout
+from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import ModuleType
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .entity import Entity
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
+
+
+def local_docs_path() -> Path:
+    return Path(__file__).resolve().parent / "docs" / "index.html"
+
+
+def _docs_fallback() -> str:
+    directory = local_docs_path().parent
+    paths = (directory / "cheatsheet.md", directory / "00-guide.md")
+    return "\n".join(str(path) for path in paths if path.is_file()) or str(directory / "*.md")
+
+
+def cmd_docs() -> int:
+    target = local_docs_path()
+    if target.is_file():
+        try:
+            if webbrowser.open(target.as_uri()):
+                return 0
+        except (OSError, webbrowser.Error):
+            pass
+    print(f"Откройте локальную справку:\n{_docs_fallback()}")
+    return 0
+
+
+def cmd_doctor() -> int:
+    python_ok = sys.version_info >= (3, 12)
+    print(f"Python {sys.version.split()[0]}" + ("" if python_ok else " — требуется версия 3.12 или новее"), flush=True)
+    unavailable: set[str] = set()
+    for package, module in (
+        ("PySide6", "PySide6.QtWidgets"), ("SQLAlchemy", "sqlalchemy"),
+        ("PyInstaller", "PyInstaller"), ("pyrefly", "pyrefly"), ("pytest", "pytest"),
+    ):
+        try:
+            importlib.import_module(module)
+            print(f"{package} {version(package)}", flush=True)
+        except Exception as exc:
+            unavailable.add(package)
+            print(f"{package}: недоступен ({exc})", flush=True)
+
+    database_ok = False
+    try:
+        from .orm import Database
+
+        db = Database.memory()
+        try:
+            db._check_ready()
+            with db.session() as session:
+                database_ok = session.connection().exec_driver_sql("SELECT 1").scalar_one() == 1
+            print("Database.memory(): OK" if database_ok else "Database.memory(): неожиданный ответ SQLite")
+        finally:
+            db._engine.dispose()
+    except Exception as exc:
+        print(f"Database.memory(): ошибка ({exc})")
+
+    build_ok = False
+    if unavailable & {"PyInstaller", "PySide6", "SQLAlchemy"}:
+        print("Пробная сборка: установите недостающие зависимости.")
+    else:
+        print("Пробная сборка PyInstaller во временной папке…", flush=True)
+        try:
+            with TemporaryDirectory(prefix="decui-doctor-") as temporary:
+                root = Path(temporary)
+                target = root / "doctor_app.py"
+                target.write_text(BASIC_APP.format(app_id="decui-doctor"), encoding="utf-8")
+                result = subprocess.run(
+                    [sys.executable, *build_arguments(target)], cwd=root,
+                    env={**os.environ, "PYINSTALLER_CONFIG_DIR": str(root / "cache")},
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
+                )
+                binary = root / "dist" / ("doctor_app.exe" if sys.platform == "win32" else "doctor_app")
+                build_ok = result.returncode == 0 and binary.is_file()
+                if not build_ok:
+                    print((result.stderr or result.stdout).strip())
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"PyInstaller: {exc}")
+        print("Пробная сборка: OK" if build_ok else "Пробная сборка: ошибка")
+    return 0 if python_ok and not unavailable and database_ok and build_ok else 1
 
 BASIC_APP = '''from decui import Decimal, ERPApplication, MasterData, String, master_data
 
@@ -29,7 +113,7 @@ class Product(MasterData):
 
 
 if __name__ == "__main__":
-    app = ERPApplication(title="Учёт товаров", db_path="data.sqlite3", start=Product)
+    app = ERPApplication(title="Учёт товаров", db_path="data.sqlite3", start=Product, app_id={app_id!r})
     raise SystemExit(app.run())
 '''
 
@@ -180,6 +264,7 @@ def main():
     app = ERPApplication(
         title={project_name!r},
         db_path={db_filename!r},
+        app_id={app_id!r},
         window_size=(1024, 680),
     )
     app.run()
@@ -352,12 +437,13 @@ def cmd_new(args: argparse.Namespace) -> int:
         return 1
 
     project_dir = Path(name)
+    slug = project_dir.name.lower().replace("-", "_").replace(" ", "_")
+    app_id = re.sub(r"[^a-z0-9_-]+", "-", slug).strip("-_") or f"app-{slug.encode().hex()}"
     template = getattr(args, "template", "orders")
     if template == "basic":
-        app, test, readme = BASIC_APP, BASIC_TEST, BASIC_README
+        app, test, readme = BASIC_APP.format(app_id=app_id), BASIC_TEST, BASIC_README
     else:
-        slug = project_dir.name.lower().replace("-", "_").replace(" ", "_")
-        app = STARTER_APP_TEMPLATE.format(project_name=project_dir.name, db_filename=f"{slug}.db")
+        app = STARTER_APP_TEMPLATE.format(project_name=project_dir.name, db_filename=f"{slug}.db", app_id=app_id)
         test, readme = STARTER_TEST, STARTER_README_TEMPLATE
 
     try:
@@ -435,37 +521,94 @@ def _reference_errors(entities: list[type[Entity]], reports: list[type]) -> list
     return errors
 
 
+def _load_project(target: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location("_decui_project_target", target)
+    if spec is None or spec.loader is None:
+        raise ValueError(f"Не удалось загрузить модуль из {target}")
+
+    mod = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(target.parent))
+    sys.modules[spec.name] = mod
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.modules.pop(spec.name, None)
+        sys.path.pop(0)
+    return mod
+
+
+def _is_main_guard(node: ast.stmt) -> bool:
+    if not isinstance(node, ast.If) or not isinstance(test := node.test, ast.Compare):
+        return False
+    if len(test.ops) != 1 or not isinstance(test.ops[0], ast.Eq):
+        return False
+    operands = (test.left, test.comparators[0])
+    return (
+        any(isinstance(item, ast.Name) and item.id == "__name__" for item in operands)
+        and any(isinstance(item, ast.Constant) and item.value == "__main__" for item in operands)
+    )
+
+
+def _application_calls(source: ast.Module) -> list[ast.Call]:
+    names = {"ERPApplication"}
+    for node in ast.walk(source):
+        if isinstance(node, ast.ImportFrom) and node.module in ("decui", "decui.app"):
+            names.update(item.asname or item.name for item in node.names if item.name == "ERPApplication")
+    return [
+        node for node in ast.walk(source) if isinstance(node, ast.Call) and (
+            isinstance(node.func, ast.Name) and node.func.id in names
+            or isinstance(node.func, ast.Attribute) and node.func.attr == "ERPApplication"
+        )
+    ]
+
+
+def _source_warnings(source: ast.Module) -> list[str]:
+    warnings: list[str] = []
+    if not any(_is_main_guard(node) for node in source.body):
+        warnings.append('Оберните запуск приложения в блок if __name__ == "__main__":')
+    for call in _application_calls(source):
+        options = {item.arg: item.value for item in call.keywords}
+        app_id = options.get("app_id")
+        if (app_id is None and None not in options) or (
+            isinstance(app_id, ast.Constant) and not app_id.value
+        ):
+            warnings.append(f"Строка {call.lineno}: укажите app_id в ERPApplication для стабильного пути к базе.")
+    return warnings
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     """Validate entrypoint models, Ref targets, registers, and SQLite initialization without GUI."""
     target = _resolve_entrypoint(args.file)
     if target is None:
         return 1
-    target_path = Path(target).resolve()
-
-    spec = importlib.util.spec_from_file_location("_decui_check_target", target_path)
-    if spec is None or spec.loader is None:
-        print(f"Ошибка: не удалось загрузить модуль из {target_path}", file=sys.stderr)
-        return 1
-
-    mod = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(target_path.parent))
-    sys.modules[spec.name] = mod
+    target_path = target.resolve()
     try:
-        spec.loader.exec_module(mod)
-    except Exception as exc:
+        source = ast.parse(target_path.read_bytes(), filename=str(target_path))
+        for warning in _source_warnings(source):
+            print(f"Предупреждение: {warning}", file=sys.stderr)
+        mod = _load_project(target_path)
+    except (Exception, SystemExit) as exc:
         print(f"Ошибка импорта {target}: {exc}", file=sys.stderr, flush=True)
         traceback.print_exc(file=sys.stderr)
-        sys.stderr.flush()
         return 1
-    finally:
-        sys.modules.pop(spec.name, None)
-        sys.path.pop(0)
 
+    from decui.entity import Document
     from decui.orm import Database
     from decui.registry import get_all_entities, get_all_reports
 
     entities = get_all_entities()
     reports = get_all_reports()
+    for entity in entities:
+        if issubclass(entity, Document) and (
+            entity.get_movements is not Document.get_movements
+            or entity.get_ledger_entries is not Document.get_ledger_entries
+            or entity.write_movements is not Document.write_movements
+        ) and not any(command.is_posting for command in entity._meta.commands.values()):
+            print(
+                f"Предупреждение: {entity.__name__} формирует движения без явной команды проведения. "
+                "Используется стандартное проведение DECUI.",
+                file=sys.stderr,
+            )
     errors = _reference_errors(entities, reports)
 
     backup = getattr(args, "backup", None)
@@ -515,6 +658,105 @@ def cmd_check(args: argparse.Namespace) -> int:
     print(
         f"Проверка пройдена ({target_path.name}): сущностей — {len(entities)}, отчётов — {len(reports)}."
     )
+    return 0
+
+
+def _describe_python(target: Path) -> str:
+    from .fields import RefField
+    from .movement import get_all_registers
+    from .registry import get_all_entities, get_all_reports
+    from .sequence import _ROLES
+
+    source = ast.parse(target.read_bytes(), filename=str(target))
+    calls = _application_calls(source)
+    title = target.parent.name if target.name in ("app.py", "main.py") else target.stem
+    for call in calls:
+        title_arg = next((item.value for item in call.keywords if item.arg == "title"), None)
+        if isinstance(title_arg, ast.Constant) and isinstance(title_arg.value, str):
+            title = title_arg.value
+            break
+    with redirect_stdout(sys.stderr):
+        _load_project(target)
+
+    roles = set(_ROLES)
+    lines = [title, "", "Сущности"]
+    for cls in get_all_entities():
+        meta = cls._meta
+        kind = "Документ" if meta.is_document else "Справочник"
+        lines.extend(("", f"{meta.verbose_name} ({meta.name}) — {kind}"))
+        for part_name, fields in [(None, meta.fields), *((p.verbose_name, p.fields) for p in meta.table_parts.values())]:
+            lines.append("")
+            if part_name is not None:
+                lines.extend((f"Табличная часть «{part_name}»", ""))
+            for name, field in fields.items():
+                type_name = type(field).__name__.removesuffix("Field")
+                if isinstance(field, RefField):
+                    type_name += f" → {getattr(field.target, '__name__', field.target)}"
+                required = ", обязательное" if field.required else ""
+                lines.append(f"  • {name} — {field.display_name} ({type_name}{required})")
+        for rules in (cls.__permissions__, cls.__command_roles__, cls.__field_read_roles__, cls.__field_write_roles__):
+            for allowed in (rules or {}).values():
+                roles.update(allowed)
+        if cls.__workflow__ is not None:
+            for transition in cls.__workflow__.transitions:
+                roles.update(transition.roles or ())
+
+    lines.extend(("", "Регистры", ""))
+    for register in get_all_registers():
+        meta = register._register_meta
+        kind = "Накопление" if meta.register_type == "accumulation" else "Сведения"
+        dims = ", ".join(meta.dimensions) or "нет"
+        resources = ", ".join(meta.resources)
+        lines.append(f"  • {meta.name} — {kind}. Измерения — {dims}. Ресурсы — {resources}.")
+    lines.extend(("", "Отчёты", ""))
+    for cls in get_all_reports():
+        meta = cls._report_meta
+        columns = ", ".join(column.title for column in cls.columns)
+        params = ", ".join(meta.params)
+        details = (f" Колонки — {columns}." if columns else "") + (f" Параметры — {params}." if params else "")
+        lines.append(f"  • {meta.title} ({meta.name}).{details}")
+    if any(
+        item.arg == "local_accounts" and isinstance(item.value, ast.Constant) and item.value.value is True
+        for call in calls for item in call.keywords
+    ):
+        roles.add("admin")
+    lines.extend(("", "Роли", "", *(f"  • {role}" for role in sorted(roles))))
+    if not roles:
+        lines.append("Роли не настроены.")
+    return "\n".join(lines) + "\n"
+
+
+def cmd_describe(args: argparse.Namespace) -> int:
+    path = Path(args.file or ".")
+    try:
+        if path.is_dir():
+            projects = sorted(path.glob("*.decui.json"))
+            if len(projects) > 1:
+                raise ValueError("В папке несколько проектов Studio. Укажите нужный файл .decui.json.")
+            if projects:
+                path = projects[0]
+        if path.name.endswith(".json"):
+            from .studio_project import StudioProject
+
+            description = StudioProject.read(path).describe()
+        else:
+            target = _resolve_entrypoint(args.file)
+            if target is None:
+                return 1
+            description = _describe_python(target.resolve())
+    except (Exception, SystemExit) as exc:
+        print(f"Не удалось описать проект «{path}»: {exc}", file=sys.stderr)
+        return 1
+    output = args.output
+    if output is None:
+        print(description, end="")
+        return 0
+    try:
+        with output.open("x", encoding="utf-8") as file:
+            file.write(description)
+    except OSError as exc:
+        print(f"Не удалось сохранить описание в «{output}»: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -627,6 +869,11 @@ def main() -> None:
 
     p_build = subparsers.add_parser("build", help="Собрать исполняемый файл")
     p_build.add_argument("file", nargs="?", help=entrypoint_help)
+    subparsers.add_parser("docs", help="Открыть локальную справку")
+    subparsers.add_parser("doctor", help="Проверить окружение, SQLite и сборку PyInstaller")
+    p_describe = subparsers.add_parser("describe", help="Подготовить текстовое описание проекта")
+    p_describe.add_argument("file", nargs="?", help="Путь к каталогу проекта, .decui.json или Python-файлу")
+    p_describe.add_argument("-o", "--output", type=Path, help="Сохранить описание в новый файл .txt (UTF-8)")
 
     argv = sys.argv[1:]
     if argv[:1] == ["test"] and argv[1:] not in (["-h"], ["--help"]):
@@ -651,6 +898,12 @@ def main() -> None:
         sys.exit(cmd_test(args))
     elif args.command == "build":
         sys.exit(cmd_build(args))
+    elif args.command == "docs":
+        sys.exit(cmd_docs())
+    elif args.command == "doctor":
+        sys.exit(cmd_doctor())
+    elif args.command == "describe":
+        sys.exit(cmd_describe(args))
     else:
         parser.print_help()
         sys.exit(0)

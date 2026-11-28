@@ -1363,3 +1363,41 @@ def test_date_time_editors_use_field_default_on_none(qapp):
     set_editor_value(tw, tf, datetime.time(8, 0))
     set_editor_value(tw, tf, None)
     assert get_editor_value(tw, tf) == datetime.time(11, 15)
+
+
+def test_theme_dropdown_and_spinbox_arrows_exist_and_apply(qapp):
+    import re
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QComboBox, QDateEdit, QDoubleSpinBox, QSpinBox, QWidget
+
+    from decui.ui.theme import DESKTOP_STYLE, PYCHARM_DARK_STYLE, studio_stylesheet
+
+    for theme_name, style in (("light", DESKTOP_STYLE), ("dark", PYCHARM_DARK_STYLE)):
+        assert studio_stylesheet(theme_name) == style
+        for selector in (
+            "QComboBox::drop-down",
+            "QComboBox::down-arrow",
+            "QComboBox QAbstractItemView",
+            "QAbstractSpinBox::up-button",
+            "QAbstractSpinBox::down-button",
+            "QAbstractSpinBox::up-arrow",
+            "QAbstractSpinBox::down-arrow",
+        ):
+            assert selector in style
+        urls = re.findall(r"url\(([^)]+)\)", style)
+        assert urls
+        for url in urls:
+            assert Path(url).is_file(), f"Missing icon in {theme_name} theme: {url}"
+
+        host = QWidget()
+        host.setStyleSheet(style)
+        combo = QComboBox(host)
+        combo.addItems(["A", "B"])
+        spin = QSpinBox(host)
+        dspin = QDoubleSpinBox(host)
+        date = QDateEdit(host)
+        date.setCalendarPopup(True)
+        host.show()
+        qapp.processEvents()
+        host.close()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
 from .entity import Entity
@@ -385,6 +385,13 @@ def get_balance(
     **dim_filters: Any,
 ) -> list[dict[str, Any]]:
     """Получить остатки/обороты по регистру накопления."""
+    return _get_balance(db, register_cls, on_date, group_by, dim_filters, visible_only=True)
+
+
+def _get_balance(
+    db: Database, register_cls: type[Any], on_date: datetime.date | None,
+    group_by: list[str] | None, dim_filters: dict[str, Any], *, visible_only: bool,
+) -> list[dict[str, Any]]:
     from sqlalchemy import func as sa_func
 
     db._check_ready()
@@ -400,7 +407,7 @@ def get_balance(
                     f"Неизвестное измерение группировки «{g}» в регистре {meta.name}."
                 )
     with db.session() as session:
-        q = db._register_query(session, model_class)
+        q = db._register_query(session, model_class) if visible_only else session.query(model_class)
         if on_date:
             eff_date = on_date.date() if isinstance(on_date, datetime.datetime) else on_date
             q = q.filter(model_class.period <= eff_date)
@@ -434,6 +441,58 @@ def get_balance(
                     entry[rn] = float(val)
             result.append(entry)
     return result
+
+
+def ensure_positive_balance(
+    db: Database, register: type[Any], dimensions: dict[str, Any],
+    resource: str, required_qty: Decimal | int | float, label: str = "",
+) -> None:
+    """Raise ValueError when the visible balance cannot cover the requested quantity."""
+    resource_label = _balance_resource_label(register, resource)
+    title = label or resource_label
+    try:
+        required = Decimal(str(required_qty))
+    except InvalidOperation as exc:
+        raise ValueError(f"«{title}»: укажите числовое количество.") from exc
+    if not required.is_finite() or required < 0:
+        raise ValueError(f"«{title}»: укажите неотрицательное количество.")
+    rows = _get_balance(db, register, None, None, dimensions, visible_only=True)
+    available = rows[0][resource] if rows else 0
+    if required > 0 and required > available:
+        raise ValueError(f"Недостаточно остатков «{title}»: требуется {required}, доступно {available}.")
+
+
+def _balance_resource_label(register: type[Any], resource: str) -> str:
+    meta = register._register_meta
+    if meta.register_type != "accumulation" or resource not in meta.resources:
+        raise ValueError(f"{meta.name}: выберите ресурс регистра накопления «{resource}».")
+    return meta.resources[resource].name
+
+
+def ensure_movement_balances(
+    db: Database, movements: list[Movement], register: type[Any], resource: str, *, message: str = "",
+) -> None:
+    """Check the net effect of replacement movements per complete dimension key."""
+    label = _balance_resource_label(register, resource)
+    dimensions = tuple(register._register_meta.dimensions)
+    changes: dict[tuple[Any, ...], Decimal] = {}
+    for movement in movements:
+        qty = movement.resources.get(resource) if movement.register is register else None
+        if qty is None:
+            continue
+        value = Decimal(str(qty))
+        if not value.is_finite():
+            raise ValueError(f"«{label}»: укажите конечное количество.")
+        key = tuple(_norm_dim_val(movement.dimensions.get(name)) for name in dimensions)
+        change = value if movement.is_income else -value
+        changes[key] = changes.get(key, Decimal(0)) + change
+    for key, change in changes.items():
+        if change < 0:
+            filters = dict(zip(dimensions, key, strict=True))
+            rows = _get_balance(db, register, None, None, filters, visible_only=False)
+            available = rows[0][resource] if rows else 0
+            if available + change < 0:
+                raise ValueError(message or f"Недостаточно остатков «{label}». Уменьшите расход или оформите приход.")
 
 
 # Universal alias for get_balance

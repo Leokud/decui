@@ -1052,10 +1052,13 @@ assert db.document_movements(invoice) == {}
 
 
 
-def test_studio_welcome_opens_example_and_local_guide(monkeypatch):
-    from PySide6.QtGui import QDesktopServices
-    from PySide6.QtWidgets import QApplication, QPushButton
+def test_studio_welcome_opens_example_and_local_guide(monkeypatch, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QAction, QDesktopServices
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton
 
+    from decui.cli import local_docs_path
     from decui.studio import StudioWindow
 
     app = QApplication.instance() or QApplication([])
@@ -1068,11 +1071,24 @@ def test_studio_welcome_opens_example_and_local_guide(monkeypatch):
     urls = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: not urls.append(url))
     next(button for button in window.findChildren(QPushButton) if button.text() == "Учебник").click()
-    assert urls[0].isLocalFile() and Path(urls[0].toLocalFile()).name == "index.html"
+    next(button for button in window.findChildren(QPushButton) if button.text() == "Справка (оффлайн)").click()
+    QTest.keyClick(window, Qt.Key.Key_F1)
+    assert [Path(url.toLocalFile()) for url in urls] == [local_docs_path()] * 3
     next(button for button in window.welcome.findChildren(QPushButton) if "Заказы и накладные" in button.text()).click()
     assert window.project.title == "Заказы и накладные"
     assert window.editor.isVisible()
     assert not window.welcome.isVisible()
+    description = tmp_path / "Описание проекта.txt"
+
+    def accept_export(dialog):
+        assert dialog.defaultSuffix() == "txt"
+        assert Path(dialog.selectedFiles()[0]).name == description.name
+        dialog.selectFile(str(description))
+        return 1
+
+    monkeypatch.setattr(QFileDialog, "exec", accept_export)
+    next(action for action in window.findChildren(QAction) if action.text() == "Экспорт описания (.txt)").trigger()
+    assert description.read_text(encoding="utf-8") == window.project.describe()
     window.saved = repr(window.project)
     window.close()
 
@@ -2418,3 +2434,339 @@ def test_studio_improved_ux_context_bar_nav_panels_and_banner():
         window.close()
         app.processEvents()
 
+
+def test_studio_codegen_choice_codes_multiline_calls_init_omission_and_roundtrip(tmp_path):
+    from decui.studio_import import import_python_project
+    from decui.studio_project import (
+        StudioCalculation,
+        StudioEntity,
+        StudioPrintForm,
+        StudioRegister,
+        StudioRegisterMember,
+        StudioSeed,
+        StudioTablePart,
+        StudioTransition,
+        StudioWorkflow,
+        parse_choice_options,
+    )
+
+    assert parse_choice_options("NEW: Новый, DONE: Готов") == [("NEW", "Новый"), ("DONE", "Готов")]
+    assert parse_choice_options("Alpha, Beta") == [("Alpha", "Alpha"), ("Beta", "Beta")]
+    with pytest.raises(ValueError, match="выбор|вариант"):
+        parse_choice_options("  ", strict_owner="Статус")
+
+    project = goal_template()
+    project.title = "Длинный заголовок корпоративного проекта для проверки аккуратного переноса ERPApplication"
+    task = project.entities[1]
+    task.code = ""
+    task.fields.append(StudioField("stage", "Этап", kind="Choice", choices="NEW: Новый, DONE: Готов", default="NEW"))
+    task.fields.append(StudioField("checked_at", "Проверено", kind="DateTime"))
+    task.fields[1].related_list = "Задачи выбранной цели с длинным заголовком для проверки многострочного переноса Ref"
+    task.fields[1].representation_field = "name"
+    task.fields[2].placeholder = "Опишите задачу"
+    task.workflow = StudioWorkflow(
+        states=["NEW", "DONE"],
+        initial="NEW",
+        transitions=[StudioTransition("Завершить", "NEW", "DONE")],
+    )
+
+    # Information register + optional Date dimension mapped from DateTime must guard .date() against None
+    reg = StudioRegister(
+        name="GoalLog",
+        kind="Сведения",
+        members=[
+            StudioRegisterMember("goal", "Цель", "Измерение", "Ссылка", target="Goal"),
+            StudioRegisterMember("at_date", "Дата", "Измерение", "Дата", required=False),
+            StudioRegisterMember("score", "Оценка", "Ресурс", "Строка"),
+        ],
+    )
+    project.registers.append(reg)
+    task.calculations.append(
+        StudioCalculation(
+            target="description",
+            kind="lookup",
+            register="GoalLog",
+            resource="score",
+            dimension_map={"goal": "header:goal", "at_date": "header:checked_at"},
+        )
+    )
+
+    # Document with table parts keeps explicit def __init__ and verifies PrintForm in smoke tests
+    part_entity = StudioEntity(
+        name="Checklist",
+        label="Чеклист",
+        kind="Документ",
+        fields=[StudioField("name", "Название", required=True)],
+        table_parts=[StudioTablePart("Rows", "Строки", [StudioField("step", "Шаг")])],
+        print_form=StudioPrintForm(title="Карточка документа", fields=["date", "name"]),
+    )
+    project.entities.append(part_entity)
+
+    # Catalog without lookup also gets required Choice field so smoke tests exercise Choice CODE: Label generation
+    project.entities[0].fields.append(StudioField("priority", "Приоритет", kind="Choice", choices="LOW: Низкий, HIGH: Высокий", default="LOW", required=True))
+
+    project.reports.append(
+        StudioReport(
+            name="StageReport",
+            title="По этапам",
+            entity="Task",
+            columns=["name", "stage"],
+            choice_filter_field="stage",
+        )
+    )
+    project.initial_data.extend([
+        StudioSeed("seed_goal", "Goal", {
+            "name": "Цель А", "priority": "HIGH", "deadline": "2027-01-10T18:00",
+        }),
+        StudioSeed("seed_task", "Task", {
+            "name": "Задача 1", "goal": "seed_goal", "stage": "NEW", "deadline": "2027-01-09T18:00",
+        }),
+    ])
+
+    src = project.source()
+    smoke = project.smoke_test_source(app_module="app")
+
+    # No redundant def __init__ on Goal / Task, kept on Checklist (has table_parts)
+    goal_section = src.split("class Goal(")[1].split("class Task(")[0]
+    assert "def __init__" not in goal_section
+    checklist_section = src.split("class Checklist(")[1].split("class StageReport(")[0]
+    assert "def __init__(self, **values: Any) -> None:" in checklist_section
+
+    # CODE: Label parsing across field, report ChoiceParam, initial_data, and smoke tests
+    assert "choices=[('NEW', 'Новый'), ('DONE', 'Готов')]" in src
+    assert "ChoiceParam('Этап', [('NEW', 'Новый'), ('DONE', 'Готов')])" in src
+    assert "'stage': 'NEW'" in src
+    assert "priority=" in smoke and "'LOW'" in smoke
+    assert ".__print_form__.render_html(db," in smoke
+
+    # Safe DateTime -> .date() guard and clean defaults omitted on Transition / PrintForm
+    assert "self._data.get('checked_at').date() if self._data.get('checked_at') is not None else None" in src
+    assert "roles=()" not in src
+    assert "assigned_only=False" not in src
+    assert "tables=()" not in src
+    assert "goal: Ref = Ref('Goal', 'Цель',\n" in src
+    assert "representation_field='name'" in src and "placeholder='Опишите задачу'" in src
+
+    entry = project.export(tmp_path / "app")
+    result = subprocess.run(
+        [sys.executable, "-m", "decui.cli", "check", str(entry)],
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    # Generated smoke test file executes cleanly against exported app module
+    smoke_path = entry.parent / "test_generated_smoke.py"
+    smoke_path.write_text(smoke, encoding="utf-8")
+    smoke_res = subprocess.run(
+        [sys.executable, "-m", "pytest", str(smoke_path), "-q"],
+        cwd=str(entry.parent),
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert smoke_res.returncode == 0, smoke_res.stdout + smoke_res.stderr
+
+    imported, notes = import_python_project(entry.read_text(encoding="utf-8"))
+    assert any("OpenTasks" in note for note in notes)
+    assert any(report.name == "StageReport" for report in imported.reports)
+    imported_task = next(e for e in imported.entities if e.name == "Task")
+    assert imported_task.workflow is not None and imported_task.workflow.transitions[0].label == "Завершить"
+    imported_checklist = next(e for e in imported.entities if e.name == "Checklist")
+    assert imported_checklist.print_form is not None and imported_checklist.print_form.title == "Карточка документа"
+
+
+def test_studio_ui_polish_entity_cards_theme_sync_status_pills_and_rule_editing():
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QComboBox, QDialogButtonBox, QLineEdit
+
+    from decui.studio import StudioWindow, _EntityListDelegate
+    from decui.studio_project import purchase_prices_template
+    from decui.studio_tools import CalculationsValidationsDialog
+
+    app = QApplication.instance() or QApplication([])
+    window = StudioWindow()
+    try:
+        window.project = purchase_prices_template()
+        window._load_project()
+
+        # Entity list card delegate and live count badge on filter
+        assert isinstance(window.entities.itemDelegate(), _EntityListDelegate)
+        total = len(window.project.entities)
+        assert window._entity_count_label.text() == str(total)
+        first_label = window.project.entities[0].label
+        window.entity_filter.setText(first_label[:4])
+        assert f"/ {total}" in window._entity_count_label.text()
+        window.entity_filter.clear()
+
+        # Save dirty indicator property
+        window.saved = repr(window.project)
+        window._dirty = False
+        window._update_window_title()
+        assert window._save_btn.property("saveDirty") is False
+        window._mark_dirty()
+        assert window._save_btn.property("saveDirty") is True
+        window._dirty = False
+        window._update_window_title()
+
+        # LSP status pill state transitions
+        window._on_lsp_status(True, "Готов")
+        assert window.lsp_status_label.property("statusPill") == "ok"
+        window._on_lsp_status(False, "Индексация")
+        assert window.lsp_status_label.property("statusPill") == "warn"
+        window._on_lsp_status(False, "Отключён")
+        assert window.lsp_status_label.property("statusPill") == "off"
+
+        # Theme sync propagates to overview diagram & form designer
+        initial_theme = window._theme
+        window.toggle_theme()
+        expected_theme = "light" if initial_theme == "dark" else "dark"
+        assert window._theme == expected_theme
+        assert window.overview.diagram._theme == expected_theme
+        assert window.form_designer._theme == expected_theme
+        window.toggle_theme()
+
+        # Editing existing calculations & validations via CalculationsValidationsDialog
+        receipt = next(e for e in window.project.entities if e.calculations and e.validations)
+        dlg = CalculationsValidationsDialog(window, receipt, window.project)
+        orig_calc_count = len(dlg.result_calculations)
+        orig_val_count = len(dlg.result_validations)
+        assert orig_calc_count >= 1 and orig_val_count >= 1
+        dlg.calc_list.setCurrentRow(0)
+
+        def edit_calc_modal():
+            modal = QApplication.activeModalWidget()
+            assert modal is not None and "Изменить" in modal.windowTitle()
+            for box in modal.findChildren(QComboBox):
+                if box.findText("+") >= 0:
+                    box.setCurrentText("+")
+                    break
+            modal.findChild(QDialogButtonBox).accepted.emit()
+
+        QTimer.singleShot(0, edit_calc_modal)
+        dlg._edit_selected_calc()
+        app.processEvents()
+        assert len(dlg.result_calculations) == orig_calc_count
+
+        dlg.val_list.setCurrentRow(0)
+
+        def edit_val_modal():
+            modal = QApplication.activeModalWidget()
+            assert modal is not None and "Изменить" in modal.windowTitle()
+            for edit in modal.findChildren(QLineEdit):
+                edit.setText("Обновлённая проверка")
+                break
+            modal.findChild(QDialogButtonBox).accepted.emit()
+
+        QTimer.singleShot(0, edit_val_modal)
+        dlg._edit_selected_val()
+        app.processEvents()
+        assert len(dlg.result_validations) == orig_val_count
+        assert dlg.result_validations[0].message == "Обновлённая проверка"
+        dlg.close()
+    finally:
+        window.saved = repr(window.project)
+        window._dirty = False
+        window.close()
+        app.processEvents()
+
+
+
+def test_visual_business_rules_and_offline_description(tmp_path):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QDialogButtonBox
+
+    from decui.studio_project import StudioEntity, StudioField, invoice_template
+    from decui.studio_tools import CalculationsValidationsDialog
+
+    qt = QApplication.instance() or QApplication([])
+    project = invoice_template()
+    invoice = next(e for e in project.entities if e.name == "Invoice")
+    invoice.movements[0].income = False
+    # The stock seed would be an expense after changing the movement direction.
+    project.initial_data = [seed for seed in project.initial_data if seed.entity != "Invoice"]
+    booking = StudioEntity("Booking", "Бронирования", fields=[
+        StudioField("room", "Кабинет"), StudioField("starts", "Начало", "DateTime"),
+        StudioField("ends", "Окончание", "DateTime"),
+    ])
+    project.entities.append(booking)
+    for entity, kind in [(invoice, "balance"), (booking, "overlap")]:
+        dialog = CalculationsValidationsDialog(None, entity, project)
+
+        def accept_rule():
+            modal = qt.activeModalWidget()
+            assert modal is not None
+            modal.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+
+        QTimer.singleShot(0, accept_rule)
+        dialog._open_val_dialog(kind)
+        entity.validations = dialog.result_validations
+        assert len(entity.validations) == 1
+        dialog.close()
+
+    path = tmp_path / "project.decui.json"
+    project.write(path)
+    project = StudioProject.read(path)
+    assert "\nРоли\n" in project.describe()
+    assert "Табличная часть" in project.describe()
+    entry = project.export_full_project(tmp_path / "export")
+    assert project.describe() == (entry.parent / "Описание проекта.txt").read_text(encoding="utf-8")
+    assert "Описание проекта.txt" in (entry.parent / "README.md").read_text(encoding="utf-8")
+    source = entry.read_text(encoding="utf-8")
+    assert f"app_id={project.app_id!r}" in source
+    assert "first_run=_seed_initial_data" in source
+
+    program = """
+from datetime import datetime
+from app import Booking, Invoice, Product, Stock, _seed_initial_data
+from decui import Database, Movement, get_balance, write_movements
+import pytest
+
+db = Database.memory()
+_seed_initial_data(db)
+product = db.list(Product)[0]
+other = db.list(Product)[1]
+write_movements(db, [
+    Movement(Stock, dimensions={'product': product.id}, resources={'quantity': 5}),
+    Movement(Stock, dimensions={'product': other.id}, resources={'quantity': 10}),
+])
+invoice = Invoice(Items=[{'product': product.id, 'quantity': 3}, {'product': product.id, 'quantity': 3}])
+db.save(invoice)
+with pytest.raises(ValueError, match='Недостаточно остатков'):
+    db.post(invoice)
+assert not invoice.is_posted
+assert get_balance(db, Stock, product=product.id)[0]['quantity'] == 5
+invoice.Items[1]['quantity'] = 2
+db.post(invoice)
+db.post(invoice)
+assert get_balance(db, Stock, product=product.id)[0]['quantity'] == 0
+invoice.Items[1]['quantity'] = 3
+with pytest.raises(ValueError, match='Недостаточно остатков'):
+    db.post(invoice)
+assert db.get(Invoice, invoice.id).Items[1]['quantity'] == 2
+assert get_balance(db, Stock, product=product.id)[0]['quantity'] == 0
+db.unpost(invoice)
+assert get_balance(db, Stock, product=product.id)[0]['quantity'] == 5
+
+def hour(n):
+    return datetime(2026, 11, 28, n)
+
+first = db.save(Booking(room='101', starts=hour(9), ends=hour(10)))
+db.save(first)
+db.save(Booking(room='102', starts=hour(9), ends=hour(10)))
+db.save(Booking(room='101', starts=hour(10), ends=hour(11)))
+with pytest.raises(ValueError, match='Интервал уже занят'):
+    db.save(Booking(room='101', starts=hour(9), ends=hour(11)))
+with pytest.raises(ValueError, match='должно быть позже'):
+    db.save(Booking(room='101', starts=hour(10), ends=hour(10)))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", program], cwd=entry.parent,
+        capture_output=True, text=True, timeout=15, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

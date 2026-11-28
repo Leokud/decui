@@ -14,6 +14,7 @@ from decui import (
     information,
     history_register,
     get_balance,
+    ensure_positive_balance,
     get_ledger_balance,
     get_records,
     get_latest,
@@ -34,6 +35,19 @@ class StockRegister:
 class PriceHistory:
     item = Dimension("Товар")
     price = Resource("Цена", field_type=Decimal)
+
+
+def test_ensure_positive_balance_matches_dimensions_and_reports_shortage():
+    db = Database.memory()
+    key = {"item": "Чай", "warehouse": "Основной"}
+    write_movements(db, [Movement(StockRegister, dimensions=key, resources={"quantity": Decimal("2.25")})])
+    ensure_positive_balance(db, StockRegister, key, "quantity", Decimal("2.25"))
+    with pytest.raises(ValueError, match="требуется 2.26, доступно 2.25"):
+        ensure_positive_balance(db, StockRegister, key, "quantity", Decimal("2.26"))
+    with pytest.raises(ValueError, match="доступно 0"):
+        ensure_positive_balance(db, StockRegister, {**key, "warehouse": "Другой"}, "quantity", 1)
+    with pytest.raises(ValueError, match="выберите ресурс"):
+        ensure_positive_balance(db, PriceHistory, {"item": "Чай"}, "price", 1)
 
 
 def test_balance_ledger():

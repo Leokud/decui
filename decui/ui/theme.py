@@ -1,5 +1,190 @@
 """Styles shared by the generated desktop views and DECUI Studio IDE themes."""
 
+from pathlib import Path
+
+_UI_DIR = Path(__file__).resolve().parent.as_posix()
+
+
+def _input_controls_qss(
+    *,
+    variant: str,
+    radius: int,
+    hover_border: str,
+    focus_border: str,
+    sep: str,
+    btn_hover: str,
+    btn_pressed: str,
+    disabled_bg: str,
+    disabled_border: str,
+    disabled_fg: str,
+    popup_bg: str,
+    popup_fg: str,
+    popup_border: str,
+    item_hover_bg: str,
+    sel_bg: str,
+    sel_fg: str,
+) -> str:
+    """Build QComboBox, QAbstractSpinBox, and QDate(Time)Edit dropdown/arrow QSS."""
+    inner_radius = max(1, radius - 1)
+    return f"""
+QComboBox, QAbstractSpinBox {{
+    padding-right: 26px;
+}}
+QComboBox:hover, QAbstractSpinBox:hover {{
+    border-color: {hover_border};
+}}
+QComboBox:on, QDateEdit:on, QDateTimeEdit:on {{
+    border-color: {focus_border};
+}}
+QComboBox:disabled, QAbstractSpinBox:disabled {{
+    background: {disabled_bg};
+    border-color: {disabled_border};
+    color: {disabled_fg};
+}}
+QComboBox::drop-down, QDateEdit::drop-down, QDateTimeEdit::drop-down {{
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 24px;
+    border: none;
+    border-left: 1px solid {sep};
+    border-top-right-radius: {inner_radius}px;
+    border-bottom-right-radius: {inner_radius}px;
+    background: transparent;
+}}
+QComboBox::drop-down:hover, QDateEdit::drop-down:hover, QDateTimeEdit::drop-down:hover {{
+    background: {btn_hover};
+}}
+QComboBox::drop-down:on, QComboBox::drop-down:pressed,
+QDateEdit::drop-down:on, QDateEdit::drop-down:pressed,
+QDateTimeEdit::drop-down:on, QDateTimeEdit::drop-down:pressed {{
+    background: {btn_pressed};
+}}
+QComboBox::drop-down:disabled, QDateEdit::drop-down:disabled, QDateTimeEdit::drop-down:disabled {{
+    background: transparent;
+}}
+QComboBox::down-arrow, QDateEdit::down-arrow, QDateTimeEdit::down-arrow {{
+    image: url({_UI_DIR}/arrow_down_{variant}.svg);
+    width: 12px;
+    height: 12px;
+}}
+QComboBox::down-arrow:hover, QComboBox::down-arrow:on,
+QDateEdit::down-arrow:hover, QDateEdit::down-arrow:on,
+QDateTimeEdit::down-arrow:hover, QDateTimeEdit::down-arrow:on {{
+    image: url({_UI_DIR}/arrow_down_{variant}_hover.svg);
+}}
+QComboBox::down-arrow:disabled, QDateEdit::down-arrow:disabled, QDateTimeEdit::down-arrow:disabled {{
+    image: url({_UI_DIR}/arrow_down_{variant}_disabled.svg);
+}}
+QComboBox QAbstractItemView {{
+    background: {popup_bg};
+    color: {popup_fg};
+    border: 1px solid {popup_border};
+    border-radius: {radius}px;
+    padding: 3px;
+    outline: 0;
+    selection-background-color: {sel_bg};
+    selection-color: {sel_fg};
+}}
+QComboBox QAbstractItemView::item {{
+    min-height: 24px;
+    padding: 3px 8px;
+    border-radius: 4px;
+}}
+QComboBox QAbstractItemView::item:hover {{
+    background: {item_hover_bg};
+}}
+QAbstractSpinBox::up-button {{
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 22px;
+    border: none;
+    border-left: 1px solid {sep};
+    border-bottom: 1px solid {sep};
+    border-top-right-radius: {inner_radius}px;
+    background: transparent;
+}}
+QAbstractSpinBox::down-button {{
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 22px;
+    border: none;
+    border-left: 1px solid {sep};
+    border-bottom-right-radius: {inner_radius}px;
+    background: transparent;
+}}
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{
+    background: {btn_hover};
+}}
+QAbstractSpinBox::up-button:pressed, QAbstractSpinBox::down-button:pressed {{
+    background: {btn_pressed};
+}}
+QAbstractSpinBox::up-button:disabled, QAbstractSpinBox::up-button:off,
+QAbstractSpinBox::down-button:disabled, QAbstractSpinBox::down-button:off {{
+    background: transparent;
+}}
+QAbstractSpinBox::up-arrow {{
+    image: url({_UI_DIR}/arrow_up_{variant}.svg);
+    width: 10px;
+    height: 10px;
+}}
+QAbstractSpinBox::up-arrow:hover {{
+    image: url({_UI_DIR}/arrow_up_{variant}_hover.svg);
+}}
+QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off {{
+    image: url({_UI_DIR}/arrow_up_{variant}_disabled.svg);
+}}
+QAbstractSpinBox::down-arrow {{
+    image: url({_UI_DIR}/arrow_down_{variant}.svg);
+    width: 10px;
+    height: 10px;
+}}
+QAbstractSpinBox::down-arrow:hover {{
+    image: url({_UI_DIR}/arrow_down_{variant}_hover.svg);
+}}
+QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off {{
+    image: url({_UI_DIR}/arrow_down_{variant}_disabled.svg);
+}}
+"""
+
+
+_LIGHT_CONTROLS_QSS = _input_controls_qss(
+    variant="light",
+    radius=6,
+    hover_border="#7b9ecf",
+    focus_border="#2563ae",
+    sep="#e2e8f2",
+    btn_hover="#ebf2fd",
+    btn_pressed="#dce9fa",
+    disabled_bg="#eef1f6",
+    disabled_border="#dce3ed",
+    disabled_fg="#65748a",
+    popup_bg="#ffffff",
+    popup_fg="#172b46",
+    popup_border="#cbd6e6",
+    item_hover_bg="#ebf2fd",
+    sel_bg="#d6e8ff",
+    sel_fg="#142945",
+)
+
+_DARK_CONTROLS_QSS = _input_controls_qss(
+    variant="dark",
+    radius=5,
+    hover_border="#6b7078",
+    focus_border="#3574f0",
+    sep="#323438",
+    btn_hover="#323438",
+    btn_pressed="#2e3035",
+    disabled_bg="#26282e",
+    disabled_border="#393b40",
+    disabled_fg="#6f737a",
+    popup_bg="#2b2d30",
+    popup_fg="#dfe1e5",
+    popup_border="#43454a",
+    item_hover_bg="#323438",
+    sel_bg="#2e436e",
+    sel_fg="#ffffff",
+)
+
 DESKTOP_STYLE = """
 QMainWindow, QDialog, QScrollArea > QWidget > QWidget {
     background: #f5f7fb;
@@ -46,6 +231,37 @@ QFrame[panel="true"], QWidget[card="true"] {
     border: 1px solid #d6dfec;
     border-radius: 8px;
 }
+QFrame[stepChip="true"] {
+    background: #ffffff;
+    border: 1px solid #cbd6e6;
+    border-radius: 7px;
+}
+QLabel[statusPill="ok"] {
+    background: #e6f4f1;
+    color: #126155;
+    border: 1px solid #b8dfd8;
+    border-radius: 9px;
+    padding: 1px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QLabel[statusPill="warn"] {
+    background: #fff6de;
+    color: #7c580b;
+    border: 1px solid #e5c77e;
+    border-radius: 9px;
+    padding: 1px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QLabel[statusPill="off"] {
+    background: #eaf0f8;
+    color: #566577;
+    border: 1px solid #cbd6e6;
+    border-radius: 9px;
+    padding: 1px 8px;
+    font-size: 11px;
+}
 QFrame[banner="true"] {
     background: #edf4ff;
     border: 1px solid #c3d6f2;
@@ -65,7 +281,13 @@ QPushButton[compact="true"] { padding-left: 6px; padding-right: 6px; }
 QPushButton[tool="true"] {
     background: #f5f7fb;
     border: 1px solid #d6dfec;
-    padding: 5px 8px;
+    padding: 5px 7px;
+}
+QPushButton[saveDirty="true"] {
+    background: #ebf2fd;
+    border: 1px solid #2563ae;
+    color: #163761;
+    font-weight: 600;
 }
 QPushButton[navActive="true"] {
     background: #e6effc;
@@ -167,7 +389,10 @@ QTreeWidget#navigation {
 QTreeWidget#navigation::item { min-height: 32px; }
 QStatusBar { background: #eaf0f8; border-top: 1px solid #d6dfec; }
 QSplitter::handle { background: #d6dfec; }
-"""
+QSplitter::handle:horizontal { width: 3px; }
+QSplitter::handle:vertical { height: 3px; }
+QSplitter::handle:hover { background: #7b9ecf; }
+""" + _LIGHT_CONTROLS_QSS
 
 # PyCharm New UI Dark / Darcula palette
 PYCHARM_DARK_STYLE = """
@@ -232,6 +457,37 @@ QFrame[panel="true"], QWidget[card="true"] {
     border: 1px solid #393b40;
     border-radius: 8px;
 }
+QFrame[stepChip="true"] {
+    background: #262930;
+    border: 1px solid #393b40;
+    border-radius: 7px;
+}
+QLabel[statusPill="ok"] {
+    background: #1d3935;
+    color: #6ee7b7;
+    border: 1px solid #2b5c54;
+    border-radius: 9px;
+    padding: 1px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QLabel[statusPill="warn"] {
+    background: #3c331c;
+    color: #f2cf7e;
+    border: 1px solid #755b26;
+    border-radius: 9px;
+    padding: 1px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QLabel[statusPill="off"] {
+    background: #26282e;
+    color: #9da0a8;
+    border: 1px solid #393b40;
+    border-radius: 9px;
+    padding: 1px 8px;
+    font-size: 11px;
+}
 QFrame[banner="true"] {
     background: #232c3d;
     border: 1px solid #344a70;
@@ -255,7 +511,13 @@ QPushButton[compact="true"] {
 QPushButton[tool="true"] {
     background: #323438;
     border: 1px solid #43454a;
-    padding: 5px 8px;
+    padding: 5px 7px;
+}
+QPushButton[saveDirty="true"] {
+    background: #283b5e;
+    border: 1px solid #467ff2;
+    color: #ffffff;
+    font-weight: 600;
 }
 QPushButton[navActive="true"] {
     background: #2e436e;
@@ -313,17 +575,6 @@ QLineEdit:read-only, QPlainTextEdit:read-only, QAbstractSpinBox:read-only {
     background: #26282e;
     color: #9da0a8;
 }
-QComboBox::drop-down {
-    border: none;
-    width: 22px;
-}
-QComboBox QAbstractItemView {
-    background: #2b2d30;
-    color: #dfe1e5;
-    border: 1px solid #43454a;
-    selection-background-color: #2e436e;
-    selection-color: #ffffff;
-}
 QCheckBox {
     spacing: 6px;
     color: #dfe1e5;
@@ -371,6 +622,7 @@ QListWidget, QTreeWidget, QTableView, QTableWidget {
     gridline-color: #323438;
     selection-background-color: #2e436e;
     selection-color: #ffffff;
+    outline: 0;
 }
 QListWidget::item, QTreeWidget::item {
     padding: 3px 6px;
@@ -436,6 +688,9 @@ QStatusBar QLabel {
 QSplitter::handle {
     background: #393b40;
 }
+QSplitter::handle:horizontal { width: 3px; }
+QSplitter::handle:vertical { height: 3px; }
+QSplitter::handle:hover { background: #3574f0; }
 QToolTip {
     background: #2b2d30;
     color: #dfe1e5;
@@ -474,7 +729,7 @@ QScrollBar::handle:horizontal:hover {
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
     width: 0;
 }
-"""
+""" + _DARK_CONTROLS_QSS
 
 
 def studio_stylesheet(theme: str = "dark") -> str:

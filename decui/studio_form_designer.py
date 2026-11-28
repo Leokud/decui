@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 
 from decui import Boolean, Choice, Date, DateTime, Decimal as DecimalField, Integer, Ref, String, Time
 from decui.fields import Field
+from decui.studio_icons import studio_icon
 from decui.studio_project import (
     FORM_BUILTIN_BUTTONS,
     FORM_LABEL_STYLES,
@@ -44,6 +45,7 @@ from decui.studio_project import (
     StudioFormNode,
     StudioProject,
     default_form_for_entity,
+    parse_choice_options,
 )
 from decui.ui.editors import create_editor, get_editor_value
 from decui.ui.form import FieldLayout
@@ -107,16 +109,7 @@ def _make_preview_field(item: StudioField) -> Field:
     if item.kind == "Ref":
         return Ref(item.target, item.label, read_only=item.read_only)
     if item.kind == "Choice":
-        pairs: list[tuple[str, str]] = []
-        for raw_opt in item.choices.split(","):
-            entry = raw_opt.strip()
-            if not entry:
-                continue
-            if ": " in entry:
-                c, _, lbl = entry.partition(": ")
-                pairs.append((c.strip(), lbl.strip()))
-            else:
-                pairs.append((entry, entry))
+        pairs = parse_choice_options(item.choices)
         return Choice(item.label, choices=pairs, multi=item.multi, read_only=item.read_only)
     if item.kind == "String":
         return String(
@@ -310,9 +303,9 @@ def render_studio_form_preview(entity: StudioEntity, project: StudioProject | No
                 if node.style == "heading":
                     lbl.setProperty("heading", True)
                 elif node.style == "muted":
-                    lbl.setStyleSheet("color: #868a91; font-size: 12px;")
+                    lbl.setProperty("muted", True)
                 elif node.style == "info":
-                    lbl.setStyleSheet("background: #eaf2fd; color: #163761; border: 1px solid #cbd6e6; border-radius: 6px; padding: 8px;")
+                    lbl.setProperty("badge", True)
                 elif node.style == "warning":
                     lbl.setObjectName("reportNotice")
                 parent_layout.addWidget(lbl)
@@ -400,11 +393,26 @@ class FormDesignerWidget(QWidget):
         super().__init__(parent)
         self._entity: StudioEntity | None = None
         self._project: StudioProject | None = None
+        self._theme = "dark"
         self._loading = False
         self._node_items: dict[int, StudioFormNode] = {}
         self._parent_map: dict[int, list[StudioFormNode]] = {}
         self._selected_node: StudioFormNode | None = None
         self._build_ui()
+
+    def set_theme(self, theme: str) -> None:
+        """Update Form Designer muted labels and icons to match Studio theme."""
+        self._theme = "dark" if theme == "dark" else "light"
+        muted = "#9da0a8" if self._theme == "dark" else "#566577"
+        self.empty_hint.setStyleSheet(f"color: {muted}; padding: 16px;")
+        if hasattr(self, "preview_btn"):
+            self.preview_btn.setIcon(studio_icon("preview", theme=self._theme))
+        if hasattr(self, "sync_missing_btn"):
+            self.sync_missing_btn.setIcon(studio_icon("add", theme=self._theme))
+        if hasattr(self, "preset_btn"):
+            self.preset_btn.setIcon(studio_icon("templates", theme=self._theme))
+        self._refresh_palette()
+        self._refresh_tree()
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
@@ -730,27 +738,27 @@ class FormDesignerWidget(QWidget):
         if self._entity.kind == "Документ":
             for name, lbl in (("number", "Номер"), ("date", "Дата"), ("posted", "Проведён")):
                 mark = "✓ " if name in placed_f else ""
-                item = QListWidgetItem(f"{mark}[Поле] {lbl} ({name})")
+                item = QListWidgetItem(studio_icon("entity", theme=self._theme, tone="muted" if name in placed_f else "entity"), f"{mark}[Поле] {lbl} ({name})")
                 item.setData(Qt.ItemDataRole.UserRole, ("field", name))
                 self.palette_list.addItem(item)
         for f in self._entity.fields:
             mark = "✓ " if f.name in placed_f else ""
-            item = QListWidgetItem(f"{mark}[Поле] {f.label} ({f.name})")
+            item = QListWidgetItem(studio_icon("entity", theme=self._theme, tone="muted" if f.name in placed_f else "entity"), f"{mark}[Поле] {f.label} ({f.name})")
             item.setData(Qt.ItemDataRole.UserRole, ("field", f.name))
             self.palette_list.addItem(item)
         for p in self._entity.table_parts:
             mark = "✓ " if p.name in placed_t else ""
-            item = QListWidgetItem(f"{mark}[Таблица] {p.label} ({p.name})")
+            item = QListWidgetItem(studio_icon("register", theme=self._theme, tone="muted" if p.name in placed_t else "accent"), f"{mark}[Таблица] {p.label} ({p.name})")
             item.setData(Qt.ItemDataRole.UserRole, ("table", p.name))
             self.palette_list.addItem(item)
         for cmd_name, cmd_lbl in self._entity.commands.items():
-            item = QListWidgetItem(f"[Кнопка] {cmd_lbl} ({cmd_name})")
+            item = QListWidgetItem(studio_icon("actions", theme=self._theme, tone="project"), f"[Кнопка] {cmd_lbl} ({cmd_name})")
             item.setData(Qt.ItemDataRole.UserRole, ("button", cmd_name))
             self.palette_list.addItem(item)
         for b_key, b_lbl in FORM_BUILTIN_BUTTONS.items():
             if b_key in ("post", "post_and_close", "unpost", "print", "movements") and self._entity.kind != "Документ":
                 continue
-            item = QListWidgetItem(f"[Кнопка] {b_lbl} ({b_key})")
+            item = QListWidgetItem(studio_icon("actions", theme=self._theme, tone="muted"), f"[Кнопка] {b_lbl} ({b_key})")
             item.setData(Qt.ItemDataRole.UserRole, ("button", b_key))
             self.palette_list.addItem(item)
 
@@ -796,12 +804,27 @@ class FormDesignerWidget(QWidget):
         root_item.setData(0, Qt.ItemDataRole.UserRole, None)
         target_tree_item: QTreeWidgetItem | None = None
 
+        node_icons = {
+            "row": ("form", "project"),
+            "column": ("form", "project"),
+            "group": ("templates", "project"),
+            "tabs": ("templates", "accent"),
+            "tab": ("templates", "accent"),
+            "field": ("entity", "entity"),
+            "table": ("register", "accent"),
+            "button": ("actions", "success"),
+            "label": ("book", "muted"),
+            "divider": ("actions", "muted"),
+        }
+
         def add_nodes(nodes: list[StudioFormNode], parent_tree: QTreeWidgetItem) -> None:
             nonlocal target_tree_item
             for node in nodes:
                 self._node_items[id(node)] = node
                 self._parent_map[id(node)] = nodes
                 item = QTreeWidgetItem(parent_tree, [self._node_label(node)])
+                icon_name, tone = node_icons.get(node.kind, ("entity", "normal"))
+                item.setIcon(0, studio_icon(icon_name, theme=self._theme, tone=tone))
                 item.setData(0, Qt.ItemDataRole.UserRole, id(node))
                 if node is selected:
                     target_tree_item = item

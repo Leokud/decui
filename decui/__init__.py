@@ -66,6 +66,8 @@ from .movement import (
     accumulation,
     balance_ledger,
     clear_movements,
+    ensure_movement_balances,
+    ensure_positive_balance,
     get_balance,
     get_latest,
     get_ledger_balance,
@@ -78,7 +80,6 @@ from .movement import (
     value_history,
     write_movements,
 )
-from .orm import Database
 from .printing import PrintForm, PrintTable
 from .registry import (
     catalog,
@@ -115,10 +116,12 @@ from .sequence import (
 
 if TYPE_CHECKING:
     from .app import ERPApplication
+    from .orm import Database
     from .reminders import ReminderDialog, ReminderService, celebrate_goal_completed
     from .ui.chart import BarChart
 
 _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
+    "Database": ("decui.orm", "Database"),
     "ERPApplication": ("decui.app", "ERPApplication"),
     "ReminderService": ("decui.reminders", "ReminderService"),
     "ReminderDialog": ("decui.reminders", "ReminderDialog"),
@@ -225,6 +228,8 @@ __all__ = [
     "Resource",
     "Metric",
     "get_balance",
+    "ensure_positive_balance",
+    "ensure_movement_balances",
     "get_ledger_balance",
     "get_records",
     "get_latest",

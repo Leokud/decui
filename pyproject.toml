@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "decui"
-version = "0.3.0"
+version = "0.4.0"
 description = "Declarative desktop ERP & business application framework for Python"
 readme = "README.md"
 license = "MIT"
@@ -64,4 +64,4 @@ include = ["decui", "decui.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-decui = ["py.typed", "docs/*.md", "ui/*.svg"]
+decui = ["py.typed", "docs/*.md", "docs/index.html", "ui/*.svg"]

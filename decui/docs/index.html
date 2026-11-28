@@ -1,0 +1,3238 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DECUI — Пошаговое интерактивное руководство</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📦</text></svg>">
+
+  <!-- Prism.js for syntax highlighting -->
+  <!-- The offline tutorial uses inline code styles in its place. -->
+
+  <style>
+    :root {
+      --bg: #0d1117;
+      --bg-card: #161b22;
+      --bg-card-hover: #1f242c;
+      --border: #30363d;
+      --text: #c9d1d9;
+      --text-bright: #f0f6fc;
+      --text-muted: #8b949e;
+      --primary: #58a6ff;
+      --primary-hover: #79b8ff;
+      --primary-bg: rgba(56, 139, 253, 0.15);
+      --accent-green: #3fb950;
+      --accent-green-bg: rgba(63, 185, 80, 0.15);
+      --accent-amber: #d29922;
+      --accent-amber-bg: rgba(210, 153, 34, 0.15);
+      --accent-purple: #bc8cff;
+      --sidebar-width: 320px;
+      --header-height: 64px;
+    }
+
+    body.light {
+      --bg: #f6f8fa;
+      --bg-card: #ffffff;
+      --bg-card-hover: #f3f4f6;
+      --border: #d0d7de;
+      --text: #24292f;
+      --text-bright: #0969da;
+      --text-muted: #57606a;
+      --primary: #0969da;
+      --primary-hover: #0860ca;
+      --primary-bg: rgba(9, 105, 218, 0.08);
+      --accent-green: #1a7f37;
+      --accent-green-bg: rgba(26, 127, 55, 0.1);
+      --accent-amber: #9a6700;
+      --accent-amber-bg: rgba(154, 103, 0, 0.1);
+      --accent-purple: #8250df;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      overflow-x: clip;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    code, pre {
+      font-family: 'JetBrains Mono', Consolas, Monaco, monospace;
+    }
+
+    :not(pre) > code {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    /* Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      height: var(--header-height);
+      background-color: var(--bg-card);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      backdrop-filter: blur(8px);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      font-size: 1.25rem;
+      color: var(--text-bright);
+      text-decoration: none;
+    }
+
+    .brand-badge {
+      font-size: 0.75rem;
+      padding: 2px 8px;
+      background: var(--primary-bg);
+      color: var(--primary);
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      font-weight: 600;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .theme-toggle, .btn-link {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.9rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-decoration: none;
+      transition: all 0.2s;
+    }
+
+    .theme-toggle:hover, .btn-link:hover {
+      border-color: var(--primary);
+      color: var(--text-bright);
+    }
+
+    /* Layout */
+    .app-container {
+      display: flex;
+      flex: 1;
+      max-width: 1600px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    /* Sidebar */
+    aside {
+      width: var(--sidebar-width);
+      border-right: 1px solid var(--border);
+      background: var(--bg-card);
+      position: sticky;
+      top: var(--header-height);
+      height: calc(100vh - var(--header-height));
+      overflow-y: auto;
+      padding: 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .progress-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+
+    .progress-title {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .progress-bar {
+      height: 6px;
+      background: var(--border);
+      border-radius: 3px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--accent-green);
+      width: 0%;
+      transition: width 0.3s ease;
+    }
+
+    .nav-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .nav-item {
+      padding: 10px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--text);
+      font-size: 0.9rem;
+      text-decoration: none;
+      transition: all 0.15s;
+    }
+
+    .nav-item:hover {
+      background: var(--bg-card-hover);
+      color: var(--text-bright);
+    }
+
+    .nav-item.active {
+      background: var(--primary-bg);
+      color: var(--primary);
+      font-weight: 600;
+    }
+
+    .nav-step-badge {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.75rem;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .nav-item.completed .nav-step-badge {
+      background: var(--accent-green);
+      color: #fff;
+      border-color: var(--accent-green);
+    }
+
+    /* Main Content */
+    main {
+      flex: 1;
+      min-width: 0;
+      width: 100%;
+      padding: 40px 48px;
+      overflow-y: auto;
+      max-width: 960px;
+    }
+
+    .step-section {
+      display: none;
+      scroll-margin-top: var(--header-height);
+      animation: fadeIn 0.25s ease;
+    }
+
+    .step-section.active {
+      display: block;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .step-tag {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--primary);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-bottom: 8px;
+    }
+
+    h1 {
+      font-size: 2.2rem;
+      font-weight: 800;
+      color: var(--text-bright);
+      margin-bottom: 16px;
+      line-height: 1.25;
+    }
+
+    h2 {
+      font-size: 1.4rem;
+      font-weight: 700;
+      color: var(--text-bright);
+      margin: 32px 0 16px 0;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+
+    h3 {
+      font-size: 1.1rem;
+      font-weight: 600;
+      color: var(--text-bright);
+      margin: 24px 0 10px 0;
+    }
+
+    p, ul, ol {
+      margin-bottom: 16px;
+      font-size: 1.02rem;
+    }
+
+    ul, ol {
+      padding-left: 24px;
+    }
+
+    li {
+      margin-bottom: 6px;
+    }
+
+    /* Callout Boxes */
+    .callout {
+      border-left: 4px solid var(--primary);
+      background: var(--primary-bg);
+      padding: 16px 20px;
+      border-radius: 0 8px 8px 0;
+      margin: 24px 0;
+    }
+
+    .callout.tip {
+      border-left-color: var(--accent-green);
+      background: var(--accent-green-bg);
+    }
+
+    .callout.warning {
+      border-left-color: var(--accent-amber);
+      background: var(--accent-amber-bg);
+    }
+
+    .callout-title {
+      font-weight: 700;
+      color: var(--text-bright);
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Tabs Component */
+    .tabs-wrapper {
+      margin: 20px 0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      background: var(--bg-card);
+    }
+
+    .tabs-header {
+      display: flex;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      padding: 0 8px;
+    }
+
+    .tab-btn {
+      padding: 10px 16px;
+      border: none;
+      background: none;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-size: 0.9rem;
+      font-weight: 600;
+      border-bottom: 2px solid transparent;
+      transition: all 0.2s;
+    }
+
+    .tab-btn:hover {
+      color: var(--text-bright);
+    }
+
+    .tab-btn.active {
+      color: var(--primary);
+      border-bottom-color: var(--primary);
+    }
+
+    .tab-content {
+      display: none;
+      padding: 0;
+    }
+
+    .tab-content.active {
+      display: block;
+    }
+
+    /* Code Block styling */
+    .code-container {
+      position: relative;
+    }
+
+    .copy-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #fff;
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      cursor: pointer;
+      z-index: 10;
+      transition: all 0.2s;
+    }
+
+    .copy-btn:hover {
+      background: rgba(255, 255, 255, 0.25);
+    }
+
+    .code-container pre {
+      margin: 0;
+      border-radius: 0;
+      background: #14171d !important;
+      color: #e5e9f0;
+      padding: 16px 20px;
+      font-size: 0.9rem;
+      line-height: 1.5;
+      overflow-x: auto;
+      max-width: 100%;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    /* Visual Diagram Card */
+    .diagram-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 20px;
+      margin: 20px 0;
+      text-align: center;
+    }
+
+    .diagram-flow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    .diagram-node {
+      padding: 10px 16px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-weight: 600;
+      font-size: 0.9rem;
+      color: var(--text-bright);
+    }
+
+    .diagram-arrow {
+      color: var(--primary);
+      font-weight: bold;
+    }
+
+    /* Comparison Table */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 20px 0;
+      font-size: 0.95rem;
+    }
+
+    th, td {
+      border: 1px solid var(--border);
+      padding: 10px 14px;
+      text-align: left;
+    }
+
+    th {
+      background: var(--bg-card);
+      color: var(--text-bright);
+      font-weight: 600;
+    }
+
+    tr:nth-child(even) {
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    /* Footer Navigation */
+    .step-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 48px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+    }
+
+    .btn {
+      padding: 10px 20px;
+      border-radius: 6px;
+      font-weight: 600;
+      font-size: 0.95rem;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      text-decoration: none;
+      transition: all 0.2s;
+      border: 1px solid transparent;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    .btn-primary:hover {
+      background: var(--primary-hover);
+    }
+
+    .btn-secondary {
+      background: var(--bg-card);
+      border-color: var(--border);
+      color: var(--text);
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--primary);
+      color: var(--text-bright);
+    }
+
+    .btn-success {
+      background: var(--accent-green);
+      color: #fff;
+    }
+
+    .btn-success:hover {
+      filter: brightness(1.1);
+    }
+
+    /* Mobile menu button & backdrop */
+    .mobile-menu-btn {
+      display: none;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text-bright);
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.9rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .sidebar-backdrop {
+      display: none;
+      position: fixed;
+      inset: var(--header-height) 0 0 0;
+      background: rgba(0, 0, 0, 0.55);
+      z-index: 98;
+      backdrop-filter: blur(2px);
+    }
+
+    .sidebar-backdrop.open {
+      display: block;
+    }
+
+    @media (max-width: 900px) {
+      header {
+        padding: 0 14px;
+      }
+
+      .header-actions {
+        gap: 8px;
+      }
+
+      .header-quick-link {
+        display: none;
+      }
+
+      aside {
+        position: fixed;
+        left: -100%;
+        width: min(320px, 85vw);
+        transition: left 0.25s ease;
+        z-index: 99;
+        padding-bottom: 32px;
+      }
+
+      aside.open {
+        left: 0;
+      }
+
+      main {
+        padding: 22px 16px 36px;
+      }
+
+      .mobile-menu-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+    }
+
+    @media (max-width: 640px) {
+      :root {
+        --header-height: 56px;
+      }
+
+      header {
+        padding: 0 10px;
+      }
+
+      .brand {
+        font-size: 1.05rem;
+        gap: 6px;
+      }
+
+      .brand-badge {
+        display: none;
+      }
+
+      .theme-toggle, .btn-link {
+        padding: 6px 10px;
+        font-size: 0.82rem;
+        gap: 5px;
+      }
+
+      .gh-label, .theme-label {
+        display: none;
+      }
+
+      h1 {
+        font-size: 1.55rem;
+        margin-bottom: 12px;
+      }
+
+      h2 {
+        font-size: 1.2rem;
+        margin: 24px 0 12px 0;
+      }
+
+      h3 {
+        font-size: 1.02rem;
+        margin: 18px 0 8px 0;
+      }
+
+      p, ul, ol {
+        font-size: 0.96rem;
+      }
+
+      ul, ol {
+        padding-left: 20px;
+      }
+
+      .callout {
+        padding: 12px 14px;
+        margin: 16px 0;
+      }
+
+      .tabs-header {
+        overflow-x: auto;
+        flex-wrap: nowrap;
+        scrollbar-width: none;
+      }
+
+      .tabs-header::-webkit-scrollbar {
+        display: none;
+      }
+
+      .tab-btn {
+        padding: 9px 12px;
+        font-size: 0.85rem;
+        white-space: nowrap;
+      }
+
+      pre[class*="language-"] {
+        padding: 12px 12px;
+        font-size: 0.8rem;
+      }
+
+      .copy-btn {
+        top: 6px;
+        right: 6px;
+        padding: 3px 8px;
+        font-size: 0.7rem;
+      }
+
+      table {
+        display: block;
+        width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        font-size: 0.86rem;
+      }
+
+      th, td {
+        padding: 8px 10px;
+      }
+
+      .diagram-card {
+        padding: 14px 12px;
+      }
+
+      .diagram-flow {
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .diagram-node {
+        width: 100%;
+        font-size: 0.85rem;
+      }
+
+      .diagram-arrow {
+        transform: rotate(90deg);
+        line-height: 1;
+      }
+
+      .step-footer {
+        flex-direction: column-reverse;
+        align-items: stretch;
+        gap: 10px;
+        margin-top: 32px;
+        padding-top: 18px;
+      }
+
+      .step-footer .btn {
+        width: 100%;
+        justify-content: center;
+      }
+    }
+
+    /* Sidebar search */
+    .sidebar-search {
+      padding: 0 0 16px 0;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
+    }
+
+    .sidebar-search input {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      color: var(--text-bright);
+      font-size: 0.85rem;
+      font-family: inherit;
+      outline: none;
+      transition: all 0.2s ease;
+    }
+
+    .sidebar-search input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px var(--primary-bg);
+    }
+
+    .search-results-box {
+      margin-top: 8px;
+      max-height: 240px;
+      overflow-y: auto;
+      border-radius: 6px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      display: none;
+    }
+
+    .search-result-item {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      font-size: 0.8rem;
+      transition: background 0.15s;
+    }
+
+    .search-result-item:hover {
+      background: var(--bg-card-hover);
+      color: var(--primary);
+    }
+
+    .search-result-title {
+      font-weight: 600;
+      color: var(--text-bright);
+    }
+
+    .search-result-snippet {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .api-badge {
+      display: inline-block;
+      padding: 2px 6px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      border-radius: 4px;
+      background: var(--primary-bg);
+      color: var(--primary);
+      margin-right: 6px;
+    }
+
+    .api-badge.orange {
+      background: var(--accent-amber-bg);
+      color: var(--accent-amber);
+    }
+
+    .api-badge.green {
+      background: var(--accent-green-bg);
+      color: var(--accent-green);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation Header -->
+  <header>
+    <div style="display: flex; align-items: center; gap: 12px;">
+      <button class="mobile-menu-btn" onclick="toggleSidebar()">☰ Меню</button>
+      <a href="#step-0" class="brand">
+        <span>📦 DECUI</span>
+        <span class="brand-badge">Tutorial v0.4.0</span>
+      </a>
+    </div>
+    <div class="header-actions">
+      <a href="#step-11" class="btn-link header-quick-link">🎨 Гайд по Studio</a>
+      <a href="#step-10" class="btn-link header-quick-link">📘 Полный гайд</a>
+      <a href="https://github.com/Leokud/decui" target="_blank" class="btn-link" aria-label="GitHub">
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
+        </svg>
+        <span class="gh-label">GitHub</span>
+      </a>
+      <button class="theme-toggle" onclick="toggleTheme()" aria-label="Переключить тему">🌓 <span class="theme-label">Тема</span></button>
+    </div>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebar-backdrop" onclick="toggleSidebar(false)"></div>
+
+  <div class="app-container">
+    <!-- Sidebar -->
+    <aside id="sidebar">
+      <div class="progress-box">
+        <div class="progress-title">
+          <span>Прогресс обучения</span>
+          <span id="progress-percent">0%</span>
+        </div>
+        <div class="progress-bar">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+      </div>
+
+      <div class="sidebar-search">
+        <input type="text" id="doc-search" placeholder="🔍 Поиск по API и руководству..." oninput="filterDocs(this.value)" autocomplete="off" />
+        <div class="search-results-box" id="search-results"></div>
+      </div>
+
+      <nav class="nav-list">
+        <a class="nav-item" href="#step-0">
+          <div class="nav-step-badge">0</div>
+          <span>Введение и концепции</span>
+        </a>
+        <a class="nav-item active" href="#step-1">
+          <div class="nav-step-badge">1</div>
+          <span>Первое приложение</span>
+        </a>
+        <a class="nav-item" href="#step-2">
+          <div class="nav-step-badge">2</div>
+          <span>Справочники и поля</span>
+        </a>
+        <a class="nav-item" href="#step-3">
+          <div class="nav-step-badge">3</div>
+          <span>Документы и строки</span>
+        </a>
+        <a class="nav-item" href="#step-4">
+          <div class="nav-step-badge">4</div>
+          <span>Складской учёт и остатки</span>
+        </a>
+        <a class="nav-item" href="#step-5">
+          <div class="nav-step-badge">5</div>
+          <span>Периодические значения</span>
+        </a>
+        <a class="nav-item" href="#step-6">
+          <div class="nav-step-badge">6</div>
+          <span>Отчёты и диаграммы</span>
+        </a>
+        <a class="nav-item" href="#step-7">
+          <div class="nav-step-badge">7</div>
+          <span>Сборка в автономный .exe</span>
+        </a>
+        <a class="nav-item" href="#step-8">
+          <div class="nav-step-badge">8</div>
+          <span>CLI и эргономика (DX)</span>
+        </a>
+        <a class="nav-item" href="#step-9">
+          <div class="nav-step-badge">9</div>
+          <span>Полный справочник API</span>
+        </a>
+        <a class="nav-item" href="#step-10">
+          <div class="nav-step-badge">10</div>
+          <span>Полный гайд и права</span>
+        </a>
+        <a class="nav-item" href="#step-11">
+          <div class="nav-step-badge">11</div>
+          <span>Гайд по DECUI Studio</span>
+        </a>
+      </nav>
+
+
+    </aside>
+
+    <!-- Main Content Area -->
+    <main>
+
+      <!-- STEP 0 -->
+      <section class="step-section" id="step-0">
+        <div class="step-tag">Вводный модуль</div>
+        <h1>Концепции и архитектура DECUI</h1>
+        <p>Добро пожаловать в пошаговый интерактивный учебник по <b>DECUI</b> — декларативному Python-фреймворку для разработки настольных бизнес-приложений и ERP-систем.</p>
+
+        <h2>Первый запуск в DECUI Studio</h2>
+        <ol>
+          <li>Установите DECUI (<code>pip install decui</code> или <code>uv tool install decui</code>) и запустите <code>decui-studio</code> (или <code>decui studio</code>).
+            В клоне репозитория выполните <code>uv run decui studio</code>.</li>
+          <li>Нажмите «Открыть пример „Заказы и накладные“», затем «Запустить».
+            В разделе «Склад → Заказы» откройте готовый заказ, создайте накладную на его основании и проведите её.</li>
+          <li>Вернитесь в Studio. На вкладке «Объект» откройте «Накладные»,
+            добавьте строковое поле «Номер доставки» с именем <code>delivery_code</code>
+            и снова запустите приложение, чтобы увидеть новое поле.</li>
+          <li>Сохраните проект. Через «Действия → Экспорт Python» можно получить исходник <code>app.py</code>.</li>
+        </ol>
+
+        <div class="diagram-card">
+          <div style="font-weight: 700; margin-bottom: 8px;">Как устроен поток данных в DECUI</div>
+          <div class="diagram-flow">
+            <div class="diagram-node">Python-класс метаданных<br><small>(поля, строки, действия)</small></div>
+            <div class="diagram-arrow">➔</div>
+            <div class="diagram-node">SQLAlchemy ORM<br><small>(генерация моделей на лету)</small></div>
+            <div class="diagram-arrow">➔</div>
+            <div class="diagram-node">SQLite База данных<br><small>(авто-миграции)</small></div>
+            <div class="diagram-arrow">➔</div>
+            <div class="diagram-node">PySide6 GUI<br><small>(AutoForm, ListView, Reports)</small></div>
+          </div>
+        </div>
+
+        <h2>Зачем нужен специализированный фреймворк?</h2>
+        <p>В учетных системах обычного простого CRUD недостаточно. Здесь требуется:</p>
+        <ul>
+          <li><b>Разделение на справочники и транзакции:</b> товары и контрагенты хранятся как справочники (Master Data), а чеки, счета и накладные — как документы, привязанные к календарному моменту.</li>
+          <li><b>Проведение документов:</b> пока документ черновик — остатки не меняются. При проведении он формирует записи в регистрах (движения). При отмене проведения — движения удаляются.</li>
+          <li><b>Спецификации строк (Master-Detail):</b> заказ всегда состоит из шапки (клиент, дата) и строк (товар, количество, цена).</li>
+          <li><b>Автоматический расчет остатков:</b> вместо медленного пересчета миллионов строк история собирается в регистры накопления.</li>
+        </ul>
+
+        <h2>Сопоставление терминов: Python/ERP vs 1С</h2>
+        <p>DECUI поддерживает оба стиля именования. Вы можете использовать тот словарь терминов, который удобен именно вам:</p>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Общепринятый ERP/Бэкенд</th>
+              <th>Термин 1С</th>
+              <th>Классы DECUI</th>
+              <th>Назначение</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><b>Master Data / Lookup</b></td>
+              <td>Справочник</td>
+              <td><code>MasterData</code>, <code>Catalog</code></td>
+              <td>Условно-постоянные сущности (товары, клиенты)</td>
+            </tr>
+            <tr>
+              <td><b>Transaction / Document</b></td>
+              <td>Документ</td>
+              <td><code>Transaction</code>, <code>Document</code></td>
+              <td>Хозяйственные операции с датой и номером</td>
+            </tr>
+            <tr>
+              <td><b>Line Items / Child Table</b></td>
+              <td>Табличная часть</td>
+              <td><code>@line_items</code>, <code>@tab_part</code></td>
+              <td>Строки спецификаций внутри документа</td>
+            </tr>
+            <tr>
+              <td><b>Form Action</b></td>
+              <td>Команда</td>
+              <td><code>@action</code>, <code>@command</code></td>
+              <td>Кнопки действий на форме с бизнес-логикой</td>
+            </tr>
+            <tr>
+              <td><b>Balance Ledger</b></td>
+              <td>Регистр накопления</td>
+              <td><code>@ledger</code>, <code>@accumulation</code></td>
+              <td>Хранилище остатков и оборотов (склад, деньги)</td>
+            </tr>
+            <tr>
+              <td><b>Value History</b></td>
+              <td>Регистр сведений</td>
+              <td><code>@history_register</code>, <code>@information</code></td>
+              <td>Периодические значения (курсы валют, прайс)</td>
+            </tr>
+            <tr>
+              <td><b>Ledger Entry</b></td>
+              <td>Движение</td>
+              <td><code>LedgerEntry</code>, <code>Movement</code></td>
+              <td>Единичная запись баланса (+приход, -расход)</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="step-footer">
+          <div></div>
+          <button class="btn btn-primary" onclick="markCompletedAndNext(0)">Перейти к первому коду ➔</button>
+        </div>
+      </section>
+
+      <!-- STEP 1 -->
+      <section class="step-section active" id="step-1">
+        <h1>Первое приложение</h1>
+        <p>Создайте справочник товаров, сохраните запись и добавьте поле в Python.
+          DECUI создаст карточку, список и таблицу SQLite из одного класса.</p>
+
+        <h2>1. Установите DECUI и создайте проект</h2>
+        <p>Установите DECUI в проект (<code>pip install decui</code> или <code>uv add decui</code>) либо глобально
+          (<code>uv tool install decui</code>), чтобы запускать <code>decui</code> и <code>decui-studio</code> из любой папки без <code>cd</code>.
+          При работе из клона репозитория сначала выполните <code>uv sync --locked --inexact</code> и добавьте <code>uv run --locked</code> перед командами.</p>
+        <div class="code-container" id="basic-quickstart">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-bash">decui new warehouse --template basic
+decui run warehouse</code></pre>
+        </div>
+        <p>В списке «Товары» нажмите «Новый», введите «Чай» и цену 125,50, затем
+          сохраните карточку. Закройте окно и повторите последнюю команду.
+          Товар останется в списке. База хранится в <code>warehouse/data.sqlite3</code>.</p>
+        <p>Нажмите <kbd>Ctrl+F</kbd>, введите «Чай» и нажмите <kbd>Enter</kbd>, чтобы перейти к результатам.
+          Ещё одно нажатие <kbd>Enter</kbd> откроет выбранную карточку.
+          Если условия слишком узкие, кнопка «Сбросить» очистит поиск и отбор.</p>
+        <p>В карточке <kbd>Ctrl+S</kbd> (<kbd>⌘S</kbd> на macOS) сохраняет правки и оставляет карточку открытой.
+          При попытке закрыть карточку с несохранёнными правками DECUI предложит сохранить их,
+          выйти без сохранения или продолжить редактирование.</p>
+
+        <h2>2. Добавьте поле в app.py</h2>
+        <p>Декоратор <code>@master_data</code> регистрирует справочник.
+          <code>String</code> задаёт текстовое поле, а <code>Decimal</code> задаёт поле для цены.
+          Аргумент <code>start=Product</code> открывает список товаров при запуске.</p>
+        <details>
+          <summary>Содержимое сгенерированного app.py</summary>
+          <div class="code-container" id="basic-app-example">
+            <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+            <pre><code class="language-python">from decui import Decimal, ERPApplication, MasterData, String, master_data
+
+
+@master_data
+class Product(MasterData):
+    __verbose_name__ = &quot;Товары&quot;
+    __section__ = &quot;Склад&quot;
+
+    name = String(&quot;Наименование&quot;, required=True)
+    price = Decimal(&quot;Цена&quot;, scale=2, min_value=0)
+
+
+if __name__ == &quot;__main__&quot;:
+    app = ERPApplication(title=&quot;Учёт товаров&quot;, db_path=&quot;data.sqlite3&quot;, start=Product, app_id='warehouse')
+    raise SystemExit(app.run())</code></pre>
+          </div>
+        </details>
+        <p>В <code>warehouse/app.py</code> импортируйте <code>Integer</code> из
+          <code>decui</code> и добавьте в класс <code>Product</code> строку
+          <code>priority = Integer("Приоритет", default=3)</code>. Перезапустите
+          приложение и откройте «Чай». Прежние название и цена сохранятся. Задайте
+          приоритет 5 и сохраните. У нового товара начальный приоритет равен 3.</p>
+
+        <h2>3. Проверьте проект в терминале</h2>
+        <p>Закройте окно и выполните команды, передав папку <code>warehouse</code> (или запустите без аргументов внутри самой папки).
+          Первая проверит схему. Вторая запустит тест из <code>test_app.py</code>.
+          Тест сохраняет и читает товар в отдельной базе в памяти.</p>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-bash">decui check warehouse
+decui test -q warehouse</code></pre>
+        </div>
+
+        <details>
+          <summary>Дополнительный проект «Мои цели» со связями и отчётом</summary>
+          <p>Вернитесь в корень репозитория. Создайте папку <code>my_goals</code>
+            командой <code>mkdir my_goals</code> и перейдите в неё.</p>
+        <h3>Запустите «Мои цели»</h3>
+        <p>Скопируйте весь блок в <code>app.py</code> и выполните <code>uv run --locked decui run</code>.</p>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">from datetime import datetime, timedelta
+from typing import ClassVar
+
+from decui import (
+    Boolean, Catalog, Column, Database, DateTime, ERPApplication,
+    Ref, Report, String, catalog, report,
+)
+
+
+def next_week() -&gt; datetime:
+    return datetime.now().replace(second=0, microsecond=0) + timedelta(days=7)
+
+
+@catalog
+class Goal(Catalog):
+    __verbose_name__ = &quot;Цели&quot;
+    name: String = String(&quot;Название&quot;, required=True)
+    deadline: DateTime = DateTime(&quot;Срок&quot;, required=True, default=next_week)
+
+
+@catalog
+class Task(Catalog):
+    __verbose_name__ = &quot;Задачи&quot;
+    name: String = String(&quot;Название&quot;, required=True)
+    goal: Ref = Ref(Goal, &quot;Цель&quot;, required=True, related_list=&quot;Задачи цели&quot;)
+    description: String = String(&quot;Описание&quot;, multiline=True)
+    deadline: DateTime = DateTime(&quot;Срок&quot;, required=True, default=lambda: next_week() - timedelta(days=6))
+    is_completed: Boolean = Boolean(&quot;Выполнено&quot;, default=False)
+
+    def before_save(self, db: Database) -&gt; None:
+        parent = db.get(Goal, self.goal)
+        if parent is not None and self.deadline &gt; parent.deadline:
+            raise ValueError(&quot;Срок задачи не может быть позже срока цели.&quot;)
+
+
+@report
+class PendingTasks(Report):
+    title = &quot;Открытые задачи&quot;
+    auto_run = True
+    columns: ClassVar[list[Column]] = [
+        Column(&quot;Задача&quot;, &quot;name&quot;, width=0),
+        Column(&quot;Срок&quot;, &quot;deadline&quot;, width=170),
+    ]
+
+    def execute(self, db: Database, **params: object) -&gt; list[dict[str, object]]:
+        return [
+            {&quot;name&quot;: task.name, &quot;deadline&quot;: task.deadline.strftime(&quot;%d.%m.%Y %H:%M&quot;)}
+            for task in db.filter(Task, is_completed=False, order_by=&quot;deadline&quot;)
+        ]
+
+
+if __name__ == &quot;__main__&quot;:
+    app = ERPApplication(title=&quot;Мои цели&quot;, app_id=&quot;my-goals&quot;, start=Goal)
+    app.enable_reminders([Task])
+    raise SystemExit(app.run())</code></pre>
+        </div>
+        <p><code>app_id</code> задаёт постоянный каталог приложения в данных пользователя. Оставляйте его прежним, чтобы после перезапуска открывались те же записи. <code>start=Goal</code> открывает список целей сразу.</p>
+
+        <h3>Проверьте сценарий</h3>
+        <ol>
+          <li>В списке «Цели» нажмите «Новый», введите название и сохраните карточку.</li>
+          <li>В разделе «Задачи цели» нажмите «Новый». Поле «Цель» заполнится автоматически. Укажите название и срок.</li>
+          <li>Попробуйте поставить задаче срок позже срока цели. При сохранении появится сообщение из <code>before_save</code>.</li>
+          <li>Откройте «Открытые задачи». Отметьте задачу выполненной и сформируйте отчёт снова. Задача исчезнет из отчёта.</li>
+          <li>Создайте задачу со сроком через 30 минут и подождите до следующей проверки напоминаний. Закройте и запустите приложение снова, чтобы проверить сохранение записей.</li>
+        </ol>
+
+        <h3>Добавьте своё правило</h3>
+        <p>Сохраните цель и связанную задачу, затем сделайте резервную копию.
+          Импортируйте <code>Integer</code> и добавьте в <code>Task</code> поле
+          <code>priority = Integer("Приоритет", default=1, min_value=1, max_value=3)</code>.
+          Оставьте <code>app_id="my-goals"</code> и перезапустите приложение.
+          <code>AutoForm</code> вызывает <code>create_editor()</code> для числового редактора,
+          а <code>ListView</code> берёт заголовок колонки из тех же метаданных.
+          Проверьте из Python: сразу после обновления <code>db.get(Task, task_id).priority</code>
+          возвращает <code>None</code>, а <code>Task().priority</code> возвращает <code>1</code>.
+          ID и ссылка на цель сохраняются. Откройте старую карточку, явно установите
+          приоритет и сохраните. При новом чтении вернётся записанное число.</p>
+        <ul>
+          <li><code>Catalog</code> даёт список и карточку. Дескрипторы <code>String</code>, <code>DateTime</code> и <code>Boolean</code> задают типы данных и редакторы.</li>
+          <li><code>Ref(..., related_list="Задачи цели")</code> добавляет в карточку связанный список. С <code>on_delete="CASCADE"</code> удаление цели удалит и её задачи.</li>
+          <li><code>before_save(db)</code> проверяет правила при любом сохранении, в том числе из напоминания. <code>db.get(...)</code> и <code>db.filter(...)</code> читают данные через Python.</li>
+          <li><code>ERPApplication(..., first_run=seed)</code> один раз вызывает функцию <code>seed(db)</code> для начальных данных. Если функция завершится ошибкой, её изменения откатятся.</li>
+        </ul>
+
+        <h3>Как развить пример до «Цель. Код будущего»</h3>
+        <ul>
+          <li><b>Последовательность этапов.</b> В <code>before_save</code> прочитайте задачи цели через <code>db.filter</code>, сравните срок с соседними этапами и проверьте, что предыдущие выполнены.</li>
+          <li><b>Прогресс и статус.</b> Считайте долю выполненных этапов после записи и удаления задачи в <code>after_save</code> и <code>after_delete</code>. Сохраните результат в поле цели с <code>read_only=True</code>. Изменения задачи и цели войдут в одну транзакцию.</li>
+          <li><b>Отчёт по целям.</b> Используйте <code>RefParam</code> для отбора. В <code>execute</code> верните строку с <code>_style="group"</code> для каждой цели, затем строки её этапов со стилями <code>completed</code>, <code>current</code> и <code>future</code>. Чтобы порядок групп сохранялся, задайте <code>sortable=False</code>.</li>
+        </ul>
+        <p>Полный код этих правил и начальные данные есть в <a href="https://github.com/Leokud/decui/blob/master/examples/future_goals.py">примере «Цель. Код будущего»</a>. Из локального репозитория он запускается командой <code>uv run --locked python -m examples.future_goals</code>.</p>
+        </details>
+
+        <div class="step-footer">
+          <button class="btn btn-secondary" onclick="goToStep(0)">Как устроен DECUI</button>
+          <button class="btn btn-primary" onclick="markCompletedAndNext(1)">Далее: справочники и поля</button>
+        </div>
+      </section>
+
+      <!-- STEP 2 -->
+      <section class="step-section" id="step-2">
+        <div class="step-tag">Шаг 2 из 8</div>
+        <h1>Справочники (Master Data) и типы полей</h1>
+        <p>Расширим модель: добавим автонумерацию с префиксами, связь между справочниками (Foreign Key) и автозаполнение.</p>
+
+        <h2>Типы полей в DECUI</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Дескриптор</th>
+              <th>Виджет ввода</th>
+              <th>SQLite колонка</th>
+              <th>Параметры</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>String("Имя")</code></td>
+              <td>QLineEdit / QPlainTextEdit</td>
+              <td>VARCHAR / TEXT</td>
+              <td><code>required</code>, <code>max_length</code>, <code>read_only</code>, <code>multiline=True</code></td>
+            </tr>
+            <tr>
+              <td><code>Integer("Кол-во")</code></td>
+              <td>QSpinBox</td>
+              <td>INTEGER</td>
+              <td><code>min_value</code>, <code>max_value</code>, <code>default</code></td>
+            </tr>
+            <tr>
+              <td><code>Decimal("Цена")</code></td>
+              <td>QDoubleSpinBox</td>
+              <td>NUMERIC(p, s)</td>
+              <td><code>precision</code>, <code>scale</code>, <code>min_value</code></td>
+            </tr>
+            <tr>
+              <td><code>Ref(Target, "Метка")</code></td>
+              <td>QComboBox</td>
+              <td>INTEGER FK</td>
+              <td><code>representation_field</code>, <code>auto_fill</code></td>
+            </tr>
+            <tr>
+              <td><code>Date("Дата")</code></td>
+              <td>QDateEdit</td>
+              <td>DATE</td>
+              <td><code>default=datetime.date.today</code></td>
+            </tr>
+            <tr>
+              <td><code>DateTime("Дедлайн / Момент")</code></td>
+              <td>QDateTimeEdit</td>
+              <td>DATETIME</td>
+              <td><code>default=datetime.datetime.now</code></td>
+            </tr>
+            <tr>
+              <td><code>Time("Время")</code></td>
+              <td>QTimeEdit</td>
+              <td>VARCHAR(5)</td>
+              <td><code>default=datetime.time(9, 0)</code></td>
+            </tr>
+            <tr>
+              <td><code>Choice("Дни")</code></td>
+              <td>Чекбоксы</td>
+              <td>VARCHAR</td>
+              <td><code>choices=[("VAL", "Имя")]</code></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="callout tip">
+          <div class="callout-title">💡 Поддержка подсказок в IDE (Type Hints & PEP 681 @dataclass_transform)</div>
+          <p>DECUI полностью поддерживает автодополнение и проверку типов в современных IDE (VS Code, PyCharm, Cursor):</p>
+          <ul style="margin-top: 8px; margin-left: 20px;">
+            <li><b>Аннотации типов:</b> вы можете писать <code>name: str = String("Имя")</code> или минималистично <code>name: str</code>, <code>age: int = 18</code>. Фреймворк автоматически распознает тип и создаст нужный дескриптор.</li>
+            <li><b>Автодополнение в конструкторе:</b> благодаря стандарту <code>@dataclass_transform</code> при создании <code>Product(...)</code> IDE подсказывает все доступные параметры.</li>
+            <li><b>Встроенные поля документов:</b> любой <code>Document</code> уже имеет типизированные поля <code>date</code>, <code>number</code>, <code>posted</code> и <code>id</code>.</li>
+            <li><b>Служебные атрибуты:</b> при вводе <code>__</code> внутри класса IDE подсказывает <code>__verbose_name__</code>, <code>__section__</code>, <code>__numbering__</code>, <code>__defaults__</code>.</li>
+            <li><b>Интроспекция в коде:</b> в любой момент можно узнать поля класса через <code>Product.field_names()</code> или <code>Product.fields()</code>.</li>
+          </ul>
+        </div>
+
+        <h2>Практический пример: Категории и Товары с автонумерацией</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">from decui import master_data, MasterData, String, Decimal as D, Ref
+
+@master_data
+class Category(MasterData):
+    __verbose_name__ = "Категории"
+    __section__      = "Склад/Справочники"
+
+    title = String("Название категории", required=True)
+
+@master_data
+class Product(MasterData):
+    __verbose_name__ = "Товары"
+    __section__      = "Склад/Справочники"
+    # Автонумерация: PRD-000001, PRD-000002...
+    __numbering__    = {"prefix": "PRD", "pattern": "{prefix}-{seq:06d}"}
+
+    code     = String("Артикул", read_only=True)
+    name     = String("Наименование", required=True)
+    category = Ref(Category, "Категория", representation_field="title")
+    price    = D("Цена закупки", precision=10, scale=2, min_value=0)
+</code></pre>
+        </div>
+
+        <div class="callout">
+          <div class="callout-title">💡 Как работает Ref(..., representation_field="title")?</div>
+          Фреймворк превратит это поле в выпадающий список (комбобокс), подгрузит доступные категории из базы данных и будет показывать значение поля <code>title</code> вместо непонятного числового ID.
+        </div>
+
+        <h2 id="dependent-ref">Три настройки ссылки</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python"># Address.owner добавляет список адресов в карточку покупателя.
+owner = Ref(Customer, "Покупатель", related_list="Адреса покупателя")
+
+# Order.address предлагает адреса выбранного покупателя.
+customer = Ref(Customer, "Покупатель")
+address = Ref(Address, "Адрес доставки", choice_filter={"owner": "customer"})
+
+# Копирование значения Customer.phone в одноимённое поле Order.
+customer = Ref(Customer, "Покупатель", auto_fill="phone")</code></pre>
+        </div>
+        <p>Отбор использует текущие значения редакторов, даже в новом заказе.
+          Условия объединяются через AND. Пустой или недоступный источник
+          оставляет только пустой вариант. Чтобы принадлежность проверялась и
+          при записи из Python, добавьте правило в <code>before_save(db)</code>.
+          В Studio у ссылки шапки укажите <code>owner=customer</code> в настройке
+          «Отбор вариантов ссылки».</p>
+
+        <div class="step-footer">
+          <button class="btn btn-secondary" onclick="goToStep(1)">⬅ Назад</button>
+          <button class="btn btn-primary" onclick="markCompletedAndNext(2)">Далее: Документы и спецификации ➔</button>
+        </div>
+      </section>
+
+      <!-- STEP 3 -->
+      <section class="step-section" id="step-3">
+        <div class="step-tag">Шаг 3 из 8</div>
+        <h1>Документы и спецификации строк (@line_items)</h1>
+        <p>Документ отражает факт хозяйственной операции (счет, приходная накладная, чек продажи). В отличие от справочника, он имеет дату, статус проведения и табличную часть со строками.</p>
+
+        <h2>Создание документа «Заказ покупателя»</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">from decimal import Decimal
+from decui import transaction, Transaction, String, Integer, Decimal as D, Ref, line_items, action
+
+@transaction
+class SaleOrder(Transaction):
+    __verbose_name__ = "Заказы клиентов"
+    __section__      = "Продажи"
+    # Шаблон: ORD-2026-000001
+    __numbering__    = {"prefix": "ORD", "pattern": "{prefix}-{year}-{seq:06d}"}
+
+    customer = String("Клиент", required=True)
+    total    = D("Итоговая сумма", precision=10, scale=2, read_only=True, default=Decimal("0.00"))
+
+    # Табличная часть со строками товаров
+    @line_items
+    class Items:
+        product  = Ref(Product, "Товар", representation_field="name")
+        quantity = Integer("Кол-во", default=1, min_value=1)
+        price    = D("Цена продажи", precision=10, scale=2)
+        amount   = D("Сумма", precision=10, scale=2, read_only=True)
+
+    # Кнопка действия на форме заказа
+    @action("Рассчитать сумму")
+    def calculate_total(self):
+        for row in self.Items:
+            qty = Decimal(str(row.get("quantity") or 0))
+            prc = Decimal(str(row.get("price") or 0))
+            row["amount"] = qty * prc
+        self.total = self.Items.total("amount")
+
+# product — сохранённый товар; order — новый документ.
+order = SaleOrder(customer="Клиент")
+order.Items.add(product=product.id, quantity=2, price=Decimal("12.50"))
+</code></pre>
+        </div>
+
+        <div class="callout tip">
+          <div class="callout-title">Автоматический расчет строк в UI</div>
+          Если в табличной части используются стандартные имена <code>price</code>, <code>quantity</code> и <code>amount</code>, встроенный виджет таблицы DECUI автоматически умножает количество на цену при вводе прямо в интерфейсе!
+        </div>
+
+        <h2>Как описывать бизнес-логику и проверки (Валидация, @action, Исключения)</h2>
+        <p>Бизнес-логика в DECUI пишется на чистом Python прямо в методах сущности. Достаточно добавить декоратор <code>@action("Текст кнопки")</code>:</p>
+
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">import datetime
+from decui import transaction, Transaction, String, DateTime, action
+
+@transaction
+class TaskOrder(Transaction):
+    title = String("Задача", required=True)
+    deadline = DateTime("Дедлайн", default=datetime.datetime.now)
+    status = String("Статус", default="В работе")
+
+    # 1. Валидация и проверка бизнес-правил
+    @action("Завершить задачу")
+    def complete(self):
+        # Если правило нарушено, вызываем ValueError:
+        # DECUI автоматически перехватит ошибку, отменит сохранение
+        # и покажет красивое диалоговое окно пользователю!
+        if self.status == "Завершена":
+            raise ValueError("Задача уже завершена ранее!")
+
+        self.status = "Завершена"
+
+    # 2. Арифметика дат и времени в логике
+    @action("Продлить на 3 дня")
+    def extend_deadline(self):
+        current = self.deadline or datetime.datetime.now()
+        # Стандартная работа с datetime и timedelta в Python
+        self.deadline = current + datetime.timedelta(days=3)
+</code></pre>
+        </div>
+
+        <div class="callout info">
+          <div class="callout-title">Жизненный цикл выполнения действия (@action):</div>
+          <ol style="margin-left: 20px; margin-top: 8px;">
+            <li>Пользователь нажимает кнопку на форме.</li>
+            <li>DECUI считывает введённые значения из всех полей и табличных частей в объект <code>self</code>.</li>
+            <li>Выполняется ваш Python-метод. Если возникнет <code>ValueError</code>, сохранение отменяется, а пользователю показывается текст ошибки.</li>
+            <li>При успешном завершении объект <b>автоматически сохраняется в базу данных</b> (<code>db.save(self)</code>).</li>
+            <li>Форма немедленно обновляет экранные виджеты новыми значениями.</li>
+          </ol>
+        </div>
+
+        <div class="step-footer">
+          <button class="btn btn-secondary" onclick="goToStep(2)">⬅ Назад</button>
+          <button class="btn btn-primary" onclick="markCompletedAndNext(3)">Далее: Складской учет и регистры ➔</button>
+        </div>
+      </section>
+
+      <!-- STEP 4 -->
+      <section class="step-section" id="step-4">
+        <div class="step-tag">Шаг 4 из 8</div>
+        <h1>Складской учёт и регистры остатков (@ledger)</h1>
+        <p>Сердце любой системы учета — <b>Регистры остатков (Ledgers)</b>. Они работают по принципу Event Sourcing: документы формируют записи изменений (приход <code>+</code>, расход <code>-</code>), а регистр мгновенно отдает актуальный баланс.</p>
+
+        <h2>1. Определение складского регистра</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">from decui import ledger, Ledger, Dimension, Metric
+
+@ledger
+class StockLedger(Ledger):
+    warehouse = Dimension("Склад")    # Разрез аналитики
+    product   = Dimension("Товар")    # Разрез аналитики
+    quantity  = Metric("Количество")  # Ресурс (число)
+</code></pre>
+        </div>
+
+        <h2>2. Генерация движений при проведении заказа</h2>
+        <p>Добавим в документ метод <code>get_ledger_entries()</code>. Когда пользователь нажмет «Провести и закрыть», DECUI автоматически запишет расход со склада:</p>
+
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">from decui import LedgerEntry
+
+@transaction
+class SaleOrder(Transaction):
+    ...
+    # Метод формирования движений при проведении
+    def get_ledger_entries(self):
+        entries = []
+        for row in self.Items:
+            entries.append(LedgerEntry(
+                register=StockLedger,
+                dimensions={"warehouse": "Основной", "product": row["product"]},
+                resources={"quantity": row["quantity"]},
+                is_income=False,  # False = расход со склада (-qty)
+            ))
+        return entries
+</code></pre>
+        </div>
+
+        <h2>3. Запрос остатков товаров</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">from decui import get_ledger_balance
+
+# Запрос текущих остатков на Основном складе с группировкой по товарам:
+stocks = get_ledger_balance(db, StockLedger, warehouse="Основной", group_by=["product"])
+
+for s in stocks:
+    print(f"Товар #{s['product']}: остаток {s['quantity']} шт.")
+</code></pre>
+        </div>
+        <p>В Python вызов <code>ensure_positive_balance(db, StockLedger, dimensions, "quantity", required_qty)</code>
+          проверяет доступный остаток и сообщает требуемое и доступное количество при нехватке.
+          В Studio для проверки при проведении используйте «Контроль отрицательных остатков».</p>
+
+        <div class="step-footer">
+          <button class="btn btn-secondary" onclick="goToStep(3)">⬅ Назад</button>
+          <button class="btn btn-primary" onclick="markCompletedAndNext(4)">Далее: Периодические значения ➔</button>
+        </div>
+      </section>
+
+      <!-- STEP 5 -->
+      <section class="step-section" id="step-5">
+        <div class="step-tag">Шаг 5 из 8</div>
+        <h1>Периодические значения (@history_register)</h1>
+        <p>Часто требуется хранить величины, меняющиеся во времени: курсы валют на дату, историю цен поставщиков, тарифы сотрудников.</p>
+
+        <h2>Цена товара у поставщика на дату заказа</h2>
+        <p>Ниже фрагменты приложения закупок. <a href="#step-6">Полный запускаемый файл</a>
+          можно скопировать в шаге об отчётах.</p>
+        <p>В упражнении «Учёт товаров» из README цена зависит от двух ссылок.
+          После сверки двух демозаказов в следующем шаге откройте карточку поставщика «Север»
+          и нажмите «Новый» в списке «Заказы поставщику». DECUI подставит поставщика в новый
+          заказ. Добавьте строку с тем же товаром на декабрь и сохраните. Цена единицы составит
+          15,00. После перезапуска заказ появится в списке этого поставщика.</p>
+        <div class="code-container" id="purchase-prices">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">@history_register
+class Prices:
+    product = RefDimension(Product, &quot;Товар&quot;)
+    supplier = RefDimension(Supplier, &quot;Поставщик&quot;)
+    price = Resource(&quot;Цена&quot;)</code></pre>
+        </div>
+        <p>В <code>before_save(db)</code> проверяем цены всех строк и только затем меняем суммы.
+          Поле <code>unit_price</code> показывает цену на дату заказа после сохранения.
+          Для текущей цены товара DECUI использует соглашение об имени колонки <code>price</code>.
+          Ноль считается допустимой ценой. Округление и проверка относятся к этому приложению.
+          Прямой <code>db.save(order)</code> также вызывает <code>before_save</code>.
+          Передайте <code>validate=True</code> для вызова <code>on_validate()</code>, как в форме.</p>
+        <div class="code-container" id="purchase-rule">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">def before_save(self, db):
+        prices = []
+        for line, row in enumerate(self.Items, start=1):
+            record = get_latest(
+                db, Prices, on_date=self.date,
+                product=row[&quot;product&quot;], supplier=self.supplier,
+            )
+            if record is None or record[&quot;price&quot;] is None or record[&quot;price&quot;] &lt; 0:
+                product = db.get(Product, row[&quot;product&quot;])
+                name = product.name if product is not None else f&quot;ID {row[&#x27;product&#x27;]}&quot;
+                raise ValueError(
+                    f&quot;Строка {line}, товар «{name}», {self.date:%d.%m.%Y}: &quot;
+                    &quot;нет допустимой цены поставщика.&quot;
+                )
+            prices.append(record[&quot;price&quot;])
+
+        for row, price in zip(self.Items, prices, strict=True):
+            row[&quot;unit_price&quot;] = price
+            row[&quot;amount&quot;] = (row[&quot;quantity&quot;] * price).quantize(
+                Decimal(&quot;0.01&quot;), rounding=ROUND_HALF_UP
+            )
+        self.total = self.Items.total(&quot;amount&quot;)</code></pre>
+        </div>
+        <div class="step-footer">
+          <button class="btn btn-secondary" onclick="goToStep(4)">⬅ Назад</button>
+          <button class="btn btn-primary" onclick="markCompletedAndNext(5)">Далее: Отчёты и диаграммы ➔</button>
+        </div>
+      </section>
+
+      <!-- STEP 6 -->
+      <section class="step-section" id="step-6">
+        <div class="step-tag">Шаг 6 из 8</div>
+        <h1>Аналитические отчёты и диаграммы (@report)</h1>
+        <p>DECUI строит параметрические отчеты: вы объявляете колонки таблицы, параметры формы фильтрации и метод выборки данных.</p>
+
+        <p>После изменения фильтров нажмите «Сформировать» или <kbd>F5</kbd>.
+          До обновления DECUI показывает прежний результат с сообщением «Параметры изменены»
+          и отключает экспорт CSV. Если выборка пуста, появится сообщение
+          «Нет данных по применённым параметрам».</p>
+
+        <p>Кнопка «Колонки» позволяет выбрать, что показывать в таблице и выгружать в CSV.
+          Чтобы изменить порядок, перетащите строки в списке колонок или используйте «Выше» и «Ниже».
+          Колонки, по которым сгруппирован отчёт, остаются видимыми.
+          В меню «Группировки» отметьте поля и расположите их от внешней группы к внутренней.
+          В меню «Управление → Настроить итоги» выберите, как считать итоги по числовым значениям колонки.
+          В отчёте без группировок нажмите заголовок колонки для сортировки строк.
+          CSV сохраняет этот порядок строк.
+          Чтобы сохранить фильтры, колонки, группировки, итоги и сортировку, выберите «Управление → Сохранить текущие настройки».
+          При следующем открытии выберите вариант и нажмите «Сформировать».
+          Варианты хранятся в базе приложения отдельно для каждой учётной записи.</p>
+        <h2>Закупки по строкам за период</h2>
+        <p><code>date__date_range=(date_from, date_to)</code> отбирает заказы в базе
+          и включает оба граничных дня целиком. С <code>include_table_parts=True</code>
+          строки выбранных заказов загружаются пакетно.</p>
+        <div class="code-container" id="purchase-report">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">@report
+class PurchaseReport(Report):
+    title = &quot;Закупки по строкам&quot;
+    auto_run = True
+    supplier = RefParam(&quot;Поставщик&quot;, Supplier, from_record=True)
+    date_from = DateParam(&quot;С&quot;, default=date(2026, 11, 1))
+    date_to = DateParam(&quot;По&quot;, default=date(2026, 11, 30))
+    columns = [
+        Column(&quot;Заказ&quot;, &quot;number&quot;),
+        Column(&quot;Товар&quot;, &quot;product&quot;),
+        Column(&quot;Сумма&quot;, &quot;amount&quot;, aggregate=&quot;sum&quot;, format=&quot;{:,.2f}&quot;),
+    ]
+
+    def execute(
+        self, db: Database, *, date_from: date, date_to: date, supplier: int | None = None,
+    ) -&gt; list[dict]:
+        rows = []
+        filters = {&quot;supplier&quot;: supplier} if supplier is not None else {}
+        orders = db.filter(
+            PurchaseOrder,
+            date__date_range=(date_from, date_to),
+            include_table_parts=True,
+            **filters,
+        )
+        products = {product.id: product.name for product in db.list(Product)}
+        for order in orders:
+            for item in order.Items:
+                rows.append(dict(
+                    number=order.number,
+                    product=products.get(item[&quot;product&quot;], &quot;&quot;),
+                    amount=item[&quot;amount&quot;],
+                    _entity_class=PurchaseOrder,
+                    _entity_id=order.id,
+                ))
+        return rows</code></pre>
+        </div>
+        <h3>Сверьте два заказа</h3>
+        <p>В папке <code>warehouse</code> из первого шага сохраните полный код как
+          <code>purchase_orders.py</code> рядом с <code>app.py</code>. Выполните
+          <code>uv run --locked python purchase_orders.py --demo --db data.sqlite3</code>,
+          чтобы использовать сохранённый товар. В отчёте за 01–30.11.2026 останется
+          <code>DEMO-NOV</code> от 30 ноября в 23:59:59 с суммой 25,00 (2 × 12,50).
+          Цена 15,00 действует с декабря. Расширьте период до 01.01.2027,
+          чтобы увидеть также <code>DEMO-JAN</code> с нулевой ценой второго поставщика.
+          В октябре результат пуст. Дата начала позже конца вызывает сообщение об ошибке.</p>
+        <h3>Откройте отчёт из карточки</h3>
+        <p>В карточке поставщика «Север» выберите «Отчёты → Закупки по строкам».
+          <code>RefParam("Поставщик", Supplier, from_record=True)</code> добавляет этот пункт и
+          подставляет поставщика. С <code>auto_run = True</code> отчёт сразу формируется.
+          Расширьте период до 01.01.2027 и нажмите «Сформировать». Заказ поставщика «Юг»
+          появится после очистки фильтра «Поставщик» и повторного формирования.
+          Дважды нажмите на строку, чтобы открыть заказ.</p>
+        <details>
+          <summary>Полный запускаемый пример «Учёт товаров»</summary>
+        <div class="code-container" id="purchase-orders-example">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">&quot;&quot;&quot;Учебный маршрут от карточки товара до отчёта по строкам.
+
+В каталоге учебного проекта запустите копию файла с --demo --db data.sqlite3.
+Из корня репозитория запустите python -m examples.features.purchase_orders --demo.
+&quot;&quot;&quot;
+
+import argparse
+from datetime import date, datetime
+from decimal import Decimal, ROUND_HALF_UP
+
+from decui import (
+    Column, Database, DateParam, Decimal as D, ERPApplication, Integer,
+    MasterData, Ref, RefDimension, RefParam, Report, Resource, String, Transaction,
+    get_latest, history_register, line_items, master_data, report, set_record, transaction,
+)
+
+
+@master_data
+class Product(MasterData):
+    __verbose_name__ = &quot;Товары&quot;
+    __section__ = &quot;Склад&quot;
+
+    name = String(&quot;Наименование&quot;, required=True)
+    price = D(&quot;Цена&quot;, precision=10, scale=2, min_value=0)
+    priority = Integer(&quot;Приоритет&quot;, default=3)
+
+
+@master_data
+class Supplier(MasterData):
+    __verbose_name__ = &quot;Поставщики&quot;
+    name = String(&quot;Наименование&quot;, required=True)
+
+
+@history_register
+class Prices:
+    product = RefDimension(Product, &quot;Товар&quot;)
+    supplier = RefDimension(Supplier, &quot;Поставщик&quot;)
+    price = Resource(&quot;Цена&quot;)
+
+
+@transaction
+class PurchaseOrder(Transaction):
+    __verbose_name__ = &quot;Заказы поставщикам&quot;
+    supplier = Ref(Supplier, &quot;Поставщик&quot;, required=True, related_list=&quot;Заказы поставщику&quot;)
+    total = D(&quot;Итого&quot;, scale=2, read_only=True)
+
+    @line_items
+    class Items:
+        product = Ref(Product, &quot;Товар&quot;, required=True)
+        quantity = Integer(&quot;Количество&quot;, min_value=1, default=1)
+        unit_price = D(&quot;Цена на дату заказа&quot;, scale=2, read_only=True)
+        amount = D(&quot;Сумма&quot;, scale=2, read_only=True)
+
+    def on_validate(self):
+        return [] if self.Items else [&quot;Добавьте хотя бы одну строку заказа.&quot;]
+
+    def before_save(self, db):
+        prices = []
+        for line, row in enumerate(self.Items, start=1):
+            record = get_latest(
+                db, Prices, on_date=self.date,
+                product=row[&quot;product&quot;], supplier=self.supplier,
+            )
+            if record is None or record[&quot;price&quot;] is None or record[&quot;price&quot;] &lt; 0:
+                product = db.get(Product, row[&quot;product&quot;])
+                name = product.name if product is not None else f&quot;ID {row[&#x27;product&#x27;]}&quot;
+                raise ValueError(
+                    f&quot;Строка {line}, товар «{name}», {self.date:%d.%m.%Y}: &quot;
+                    &quot;нет допустимой цены поставщика.&quot;
+                )
+            prices.append(record[&quot;price&quot;])
+
+        for row, price in zip(self.Items, prices, strict=True):
+            row[&quot;unit_price&quot;] = price
+            row[&quot;amount&quot;] = (row[&quot;quantity&quot;] * price).quantize(
+                Decimal(&quot;0.01&quot;), rounding=ROUND_HALF_UP
+            )
+        self.total = self.Items.total(&quot;amount&quot;)
+
+
+@report
+class PurchaseReport(Report):
+    title = &quot;Закупки по строкам&quot;
+    auto_run = True
+    supplier = RefParam(&quot;Поставщик&quot;, Supplier, from_record=True)
+    date_from = DateParam(&quot;С&quot;, default=date(2026, 11, 1))
+    date_to = DateParam(&quot;По&quot;, default=date(2026, 11, 30))
+    columns = [
+        Column(&quot;Заказ&quot;, &quot;number&quot;),
+        Column(&quot;Товар&quot;, &quot;product&quot;),
+        Column(&quot;Сумма&quot;, &quot;amount&quot;, aggregate=&quot;sum&quot;, format=&quot;{:,.2f}&quot;),
+    ]
+
+    def execute(
+        self, db: Database, *, date_from: date, date_to: date, supplier: int | None = None,
+    ) -&gt; list[dict]:
+        rows = []
+        filters = {&quot;supplier&quot;: supplier} if supplier is not None else {}
+        orders = db.filter(
+            PurchaseOrder,
+            date__date_range=(date_from, date_to),
+            include_table_parts=True,
+            **filters,
+        )
+        products = {product.id: product.name for product in db.list(Product)}
+        for order in orders:
+            for item in order.Items:
+                rows.append(dict(
+                    number=order.number,
+                    product=products.get(item[&quot;product&quot;], &quot;&quot;),
+                    amount=item[&quot;amount&quot;],
+                    _entity_class=PurchaseOrder,
+                    _entity_id=order.id,
+                ))
+        return rows
+
+
+def seed_demo(db: Database):
+    with db.transaction():
+        if db.filter(PurchaseOrder, number=&quot;DEMO-NOV&quot;):
+            return
+        products = db.list(Product)
+        product = products[0] if products else db.save(Product(name=&quot;Кофе&quot;, price=Decimal(&quot;99&quot;)))
+        north = db.save(Supplier(name=&quot;Север&quot;))
+        south = db.save(Supplier(name=&quot;Юг&quot;))
+        for supplier, day, price in (
+            (north, date(2026, 11, 1), &quot;12.50&quot;),
+            (north, date(2026, 12, 1), &quot;15.00&quot;),
+            (south, date(2026, 11, 1), &quot;0.00&quot;),
+        ):
+            set_record(db, Prices, dimensions={&quot;product&quot;: product.id, &quot;supplier&quot;: supplier.id},
+                       resources={&quot;price&quot;: Decimal(price)}, period=day)
+        for number, supplier, moment in (
+            (&quot;DEMO-NOV&quot;, north, datetime(2026, 11, 30, 23, 59, 59)),
+            (&quot;DEMO-JAN&quot;, south, datetime(2027, 1, 1)),
+        ):
+            order = PurchaseOrder(number=number, supplier=supplier.id, date=moment)
+            order.Items.add(product=product.id, quantity=2)
+            db.save(order, validate=True)
+
+
+if __name__ == &quot;__main__&quot;:
+    parser = argparse.ArgumentParser(description=&quot;Пример учёта товаров и закупок&quot;)
+    parser.add_argument(&quot;--demo&quot;, action=&quot;store_true&quot;, help=&quot;Добавить демонстрационные заказы&quot;)
+    parser.add_argument(&quot;--db&quot;, help=&quot;Путь к базе SQLite учебного проекта&quot;)
+    args = parser.parse_args()
+    app = ERPApplication(title=&quot;Учёт товаров&quot;, db_path=args.db, app_id=&quot;warehouse&quot;, start=Product)
+    if args.demo:
+        seed_demo(app.database)
+    raise SystemExit(app.run())</code></pre>
+        </div>
+        </details>
+
+        <div class="callout tip">
+          <div class="callout-title">🎨 Цветовая и визуальная индикация строк</div>
+          Каждая строка отчёта может содержать специальные ключи форматирования:
+          <ul style="margin-top: 6px;">
+            <li><code>"_style": "completed"</code> или <code>"_strikeout": True</code> — зачёркнутый серый шрифт (для выполненных задач или завершённых этапов).</li>
+            <li><code>"_style": "current"</code> или <code>"_bold": True</code> — полужирный шрифт (для текущего активного этапа).</li>
+            <li><code>"_color": "#2563eb"</code> — произвольный цвет текста ячеек.</li>
+          </ul>
+        </div>
+
+        <div class="callout tip">
+          <div class="callout-title">📊 Встроенные диаграммы в отчётах (Report.chart и BarChart)</div>
+          Задайте атрибут <code>chart = {"label": "product", "value": "amount", "title": "Продажи", "color": "#4A7BFF"}</code> на классе отчёта, чтобы <code>ReportView</code> автоматически рисовал и переключал диаграмму (в Studio это настраивается на вкладке расширенных параметров отчёта). Для произвольных виджетов используйте <code>decui.ui.chart.BarChart</code> напрямую:
+          <pre><code class="language-python">from decui.ui.chart import BarChart
+chart = BarChart(labels=["USD", "EUR", "CNY"], values=[92.5, 100.2, 12.8], title="Курсы")
+layout.addWidget(chart)</code></pre>
+        </div>
+
+        <div class="step-footer">
+          <button class="btn btn-secondary" onclick="goToStep(5)">⬅ Назад</button>
+          <button class="btn btn-primary" onclick="markCompletedAndNext(6)">Далее: Сборка .exe ➔</button>
+        </div>
+      </section>
+
+      <!-- STEP 7 -->
+      <section class="step-section" id="step-7">
+        <div class="step-tag">Шаг 7 из 8</div>
+        <h1>Сборка в автономный .exe для распространения</h1>
+        <p>Вашим пользователям не нужен установленный Python или терминал. PyInstaller упакует всё приложение в единый исполняемый файл.</p>
+
+        <h2>1. Соберите своё приложение</h2>
+        <p>Укажите папку проекта или точку входа (команда одинакова в Bash и PowerShell).
+          CLI передаст PyInstaller путь к DECUI. Для Windows собирайте на Windows.</p>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-bash">decui build warehouse</code></pre>
+        </div>
+        <p>Исполняемый файл появится в <code>dist/app.exe</code> на Windows
+          или в <code>dist/app</code> на Linux.</p>
+
+        <h2>2. Соберите демо из репозитория</h2>
+        <p>Из корня репозитория выполните <code>uv run --locked python build_exe.py</code>.
+          Скрипт собирает <code>examples/simple.py</code> в <code>dist/ERP.exe</code>
+          на Windows или <code>dist/ERP</code> на Linux. При повторном запуске скрипт
+          пересоздаёт каталоги <code>build/</code> и <code>dist/</code>.
+          Параметр <code>--clean-db</code> удаляет файлы <code>*.db</code> в корне репозитория.</p>
+
+        <h2>3. Автоматическая миграция схемы базы</h2>
+        <p>Сохраните исходную базу через «Данные → Сохранить резервную копию».
+          В каталоге приложения проверьте изменённые модели командой ниже.
+          DECUI сделает временную копию резервного файла, применит изменения и
+          проверит ссылочную целостность. Сверьте результат на тестовых записях,
+          затем запустите приложение с прежним <code>app_id</code> или <code>db_path</code>.</p>
+        <div class="code-container" id="migration-check">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-bash">decui check warehouse --backup /path/to/before-update.sqlite3</code></pre>
+        </div>
+        <p>При запуске с существующей базой DECUI добавляет новые таблицы и
+          столбцы. В старых строках новые поля будут пустыми. Для переименования
+          передайте явные соответствия через <code>column_renames</code> или
+          <code>table_part_renames</code>. Удаление столбца из существующей
+          таблицы требует отдельной миграции.</p>
+
+        <div class="step-footer">
+          <button class="btn btn-secondary" onclick="goToStep(6)">⬅ Назад</button>
+          <button class="btn btn-primary" onclick="markCompletedAndNext(7)">Вперед (Шаг 8) ➡</button>
+        </div>
+      </section>
+
+      <!-- Step 8: CLI & DX -->
+      <section class="step-section" id="step-8">
+        <div class="step-tag">Шаг 8 из 8</div>
+        <h1>CLI-утилита и современный Developer Experience (DX)</h1>
+        <p class="lead">Как писать меньше шаблонного кода, ускорить разработку и легко тестировать приложения.</p>
+
+        <h2>1. Консольная утилита decui</h2>
+        <p>Создайте проект с клиентами, заказами и отчётом.
+          Шаблон <code>orders</code> включает тест проведения заказа.
+          Команды <code>run</code>, <code>check</code>, <code>test</code>, <code>build</code> и <code>studio</code>
+          можно запускать прямо с именем папки проекта без <code>cd</code> (внутри папки они сами найдут <code>app.py</code>, <code>main.py</code> или <code>*.decui.json</code>).
+          Те же команды доступны через <code>decui</code>, <code>decui-studio</code> или <code>python -m decui</code>.</p>
+
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-bash">decui new my_orders --template orders
+decui check my_orders
+decui test -q my_orders
+decui run my_orders</code></pre>
+        </div>
+
+        <p>Тест шаблона проводит заказ через <code>db.post(order)</code> и проверяет признак проведения и сумму сохранённой строки.
+          Оба шаблона создают <code>.gitignore</code> для локальных баз SQLite, кэшей и результатов сборки.</p>
+        <p>Если целевая модель ссылки отсутствует, <code>decui check</code> показывает её имя и путь к месту использования,
+          например <code>SalesOrder.Items.product</code>. Проверка охватывает также параметры отчётов и измерения регистров.</p>
+        <p><code>decui check</code> также предупреждает об отсутствии защиты
+          <code>if __name__ == "__main__":</code>, <code>app_id</code> и явной команды проведения для документов с движениями.</p>
+        <p><code>decui docs</code> и F1 в Studio открывают этот учебник из установленного пакета.
+          <code>decui doctor</code> проверяет окружение, SQLite в памяти и пробную сборку PyInstaller.
+          <code>decui describe my_orders -o description.txt</code> сохраняет текстовое описание проекта.
+          В Studio используйте «Действия → Экспорт описания (.txt)» рядом с командой сборки.</p>
+        <p>Чтобы выбрать тесты по имени, выполните <code>decui test -k order</code>.
+          Флаги pytest можно указывать сразу после <code>decui test</code>.</p>
+        <p><a href="#step-7">Команды сборки для Linux и Windows</a>.</p>
+
+        <h2>2. Авто-вывод названий полей (Auto-naming)</h2>
+        <p>Вам больше не нужно повторять имена в дескрипторах. Первый аргумент <code>display_name</code> теперь опционален:</p>
+
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python"># Раньше:
+name = String("Наименование", required=True)
+unit_price = Decimal("Unit price", scale=2)
+
+# Теперь — чисто и лаконично:
+name = String(required=True)                  # Авто-подпись: "Name"
+unit_price = Decimal(scale=2, currency="RUB") # Авто-подпись: "Unit price"
+customer = Ref(Customer, required=True)       # Авто-подпись: "Customer"
+is_active = Boolean(default=True)             # Авто-подпись: "Is active"</code></pre>
+        </div>
+
+        <h2>3. Умные спецификации: .add() и .total()</h2>
+        <p>Строки спецификаций (табличные части <code>@line_items</code>) теперь обладают методами для быстрой работы без ручных циклов:</p>
+
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">order = SalesOrder()
+
+# Добавление строк с авто-конвертацией типов
+order.Items.add(product=prod_id, quantity=5, price=Decimal("150.00"), amount=Decimal("750.00"))
+
+# Мгновенный расчет итогов
+total_amount = order.Items.total("amount")    # Decimal("750.00")
+total_quantity = order.Items.total("quantity") # 5
+
+# Очистка строк при необходимости
+order.Items.clear()</code></pre>
+        </div>
+
+        <h2>4. Active Record и быстрая работа с базой данных</h2>
+        <p>Вы можете вызывать методы работы с БД прямо на объектах:</p>
+
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python"># Сохранение и удаление объекта
+product = Product(name="Клавиатура", unit_price=Decimal("3500"))
+product.save(db)
+product.delete(db)
+
+# Поиск и фильтрация
+item = Product.get(db, 1)                     # По первичному ключу ID
+all_items = Product.all(db)                   # Все записи
+cheap_items = Product.filter(db, is_active=True) # По значению полей
+
+# Сериализация в словарь и обратно
+data = order.to_dict()
+restored_order = SalesOrder.from_dict(data)</code></pre>
+        </div>
+
+        <h2>5. Многострочный текст (multiline=True)</h2>
+        <p>Для заметок, комментариев и длинных описаний достаточно указать <code>multiline=True</code>:</p>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">class Task(MasterData):
+    name = String(required=True)
+    # Создаст QPlainTextEdit в форме и Text-колонку в SQLite:
+    description = String(multiline=True)
+    deadline = DateTime(required=True)</code></pre>
+        </div>
+
+        <h2>6. Сервис напоминаний о дедлайнах (ReminderService)</h2>
+        <p>DECUI включает готовый фоновый сервис уведомлений с диалогом переноса сроков:</p>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python"># Включение напоминаний в приложении (проверка приближающихся дедлайнов)
+app.enable_reminders(
+    [Task],
+    date_field="deadline",
+    done_field="is_completed",
+    notify_before_minutes=60, # за 60 минут до срока
+)
+
+# Показ поздравительного окна при успешном достижении цели:
+from decui import celebrate_goal_completed
+celebrate_goal_completed(message="Цель достигнута. Отличная работа!")</code></pre>
+        </div>
+
+        <h2>7. Хелперы для быстрого тестирования</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python"># Быстрая БД в оперативной памяти
+db = Database.memory()
+
+# Пакетное заполнение тестовыми данными (seed)
+products = db.seed([
+    Product(name="Товар А", unit_price=Decimal("100")),
+    Product(name="Товар Б", unit_price=Decimal("200")),
+])</code></pre>
+        </div>
+
+        <div class="step-footer">
+          <button class="btn btn-secondary" onclick="goToStep(7)">⬅ Назад</button>
+          <button class="btn btn-primary" onclick="markCompletedAndNext(8)">Далее: Справочник API ➔</button>
+        </div>
+      </section>
+
+      <!-- STEP 9: FULL API REFERENCE -->
+      <section class="step-section" id="step-9">
+        <div class="step-tag">Справочник API & Референс</div>
+        <h1>Полный справочник API фреймворка DECUI</h1>
+        <p>Исчерпывающее руководство по всем классам, методам, декораторам, дескрипторам полей и сервисным функциям. Вся необходимая информация собрана на этой странице — нет необходимости обращаться к исходным .md файлам.</p>
+
+        <!-- SUBSECTION 1: EXPORTS -->
+        <h2>1. Быстрый импорт и структура пакета (All Exports)</h2>
+        <p>DECUI поддерживает как современный универсальный ERP-синтаксис, так и традиционные алиасы 1С (для 100% обратной совместимости):</p>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python"># Стандартный универсальный стиль (рекомендуется):
+from decui import (
+    # Ядро приложения и БД
+    ERPApplication, Database,
+
+    # Сущности и декораторы
+    master_data, transaction, line_items, action,
+    MasterData, Transaction,
+
+    # Регистры
+    ledger, history_register,
+    Ledger, HistoryRegister, LedgerEntry, Dimension, RefDimension, Metric, Resource,
+    get_ledger_balance, get_records, get_latest, set_record,
+
+    # Дескрипторы полей
+    String, Integer, Decimal as D, Boolean, Date, DateTime, Time, Choice, Ref,
+
+    # Отчёты
+    report, Report, QueryReport, Column, register_report_rows,
+    DateParam, StringParam, IntegerParam, DecimalParam, BooleanParam, RefParam, ChoiceParam,
+
+    # Согласование, печать и права
+    Workflow, Transition, WorkflowEvent, PrintForm, PrintTable,
+    define_role, set_role, current_role, check_sequence, SequenceViolationError,
+
+    # Сервис напоминаний и уведомлений
+    ReminderService, ReminderDialog, celebrate_goal_completed,
+)
+
+# Стиль 1С (полная обратная совместимость):
+from decui import (
+    catalog, document, tab_part, command, accumulation, information,
+    Catalog, Document, TablePart, Movement, get_balance,
+)</code></pre>
+        </div>
+
+        <!-- SUBSECTION 2: ERPAPPLICATION & DATABASE -->
+        <h2>2. Приложение и База Данных (`ERPApplication`, `Database`)</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python"># Запуск настольного приложения:
+app = ERPApplication(
+    title="Учетная система",      # Заголовок главного окна
+    app_id="my-app",             # Постоянное локальное хранилище (или db_path="erp.db")
+    start=Product,               # Первый экран после запуска
+    first_run=None,              # Функция seed(db) при первом создании пустой БД
+    local_accounts=False,        # Включить вход по логину/паролю и ролям
+    column_renames=None,         # Словарь переименований колонок при обновлении схемы
+    table_part_renames=None,     # Словарь переименований табличных частей
+    argv=None,                   # Аргументы командной строки sys.argv
+)
+
+# Подключение фонового сервиса напоминаний о дедлайнах:
+app.enable_reminders([Task], date_field="deadline", done_field="is_completed", notify_before_minutes=60)
+
+# Запуск цикла событий Qt:
+app.run()
+
+# Доступные свойства экземпляра:
+app.main_window   # Главное окно QMainWindow с навигацией и вкладками
+app.database      # Экземпляр Database для прямых запросов</code></pre>
+        </div>
+
+        <h3>Методы класса `Database`</h3>
+        <table class="table-custom">
+          <thead>
+            <tr>
+              <th>Метод</th>
+              <th>Сигнатура</th>
+              <th>Описание</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>Database(path)</code></td>
+              <td><code>Database(db_path: str = "erp.db")</code></td>
+              <td>Инициализация базы данных SQLite. Автоматически выполняет хэш-миграцию схемы.</td>
+            </tr>
+            <tr>
+              <td><code>Database.memory()</code></td>
+              <td><code>classmethod Database.memory()</code></td>
+              <td>Создает чистую БД в оперативной памяти (для быстрых тестов без создания файлов).</td>
+            </tr>
+            <tr>
+              <td><code>db.save(entity)</code></td>
+              <td><code>db.save(entity, *, validate=False) -&gt; Entity</code></td>
+              <td>Сохраняет шапку и строки в одной транзакции. Вызывает <code>before_save(db)</code>. <code>validate=True</code> включает <code>on_validate()</code> и проверку полей.</td>
+            </tr>
+            <tr>
+              <td><code>db.get(Class, id)</code></td>
+              <td><code>db.get(entity_cls, id: int) -> Optional[Entity]</code></td>
+              <td>Загружает сущность по первичному ключу <b>вместе со всеми строками табличных частей</b>.</td>
+            </tr>
+            <tr>
+              <td><code>db.list(Class)</code></td>
+              <td><code>db.list(entity_cls, *, include_table_parts=False) -&gt; list[Entity]</code></td>
+              <td>Возвращает доступные записи. Передайте <code>include_table_parts=True</code>, чтобы загрузить строки табличных частей.</td>
+            </tr>
+            <tr>
+              <td><code>db.filter(Class, **kwargs)</code></td>
+              <td><code>db.filter(entity_cls, *, order_by=None, limit=None, include_table_parts=False, **kwargs) -&gt; list[Entity]</code></td>
+              <td>Отбор по значениям полей. <code>date__date_range=(start, end)</code> включает оба граничных дня целиком для поля <code>date</code> типа <code>Date</code> или <code>DateTime</code>. Граница <code>None</code> оставляет период открытым с соответствующей стороны.</td>
+            </tr>
+            <tr>
+              <td><code>db.delete(entity)</code></td>
+              <td><code>db.delete(entity: Entity)</code></td>
+              <td>Каскадно удаляет запись, строки спецификаций и движения регистров документа.</td>
+            </tr>
+            <tr>
+              <td><code>db.post(doc)</code> / <code>db.unpost(doc)</code></td>
+              <td><code>db.post(document)</code> / <code>db.unpost(document)</code></td>
+              <td>Проводит документ (с проверкой прав, валидацией, хронологией и обновлением движений) или отменяет проведение.</td>
+            </tr>
+            <tr>
+              <td><code>db.transition(entity, label)</code></td>
+              <td><code>db.transition(entity, label: str) -&gt; Entity</code></td>
+              <td>Выполняет переход маршрута <code>Workflow</code>, проверяя роль и назначение, и сохраняет событие в <code>db.workflow_history(entity)</code>.</td>
+            </tr>
+            <tr>
+              <td><code>db.backup(path)</code></td>
+              <td><code>db.backup(destination: str | Path) -&gt; Path</code></td>
+              <td>Сохраняет согласованную резервную копию базы SQLite.</td>
+            </tr>
+            <tr>
+              <td><code>db.seed(entities)</code></td>
+              <td><code>db.seed(entities: list[Entity]) -&gt; list[Entity]</code></td>
+              <td>Пакетное сохранение списка объектов (удобно для заполнения начальных данных).</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <!-- SUBSECTION 3: METADATA ATTRIBUTES -->
+        <h2>3. Метаданные классов сущностей (`__*__`)</h2>
+        <p>Поведение сущностей настраивается декларативными атрибутами класса:</p>
+        <table class="table-custom">
+          <thead>
+            <tr>
+              <th>Атрибут</th>
+              <th>Тип</th>
+              <th>Назначение и пример</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>__section__</code> (или <code>__subsystem__</code>)</td>
+              <td><code>str</code></td>
+              <td>Раздел дерева навигации в левой панели: <code>__section__ = "Склад/Остатки"</code> (поддерживает слеши для подразделов).</td>
+            </tr>
+            <tr>
+              <td><code>__verbose_name__</code></td>
+              <td><code>str</code></td>
+              <td>Человекочитаемое имя во множественном числе для списков и меню: <code>__verbose_name__ = "Заказы клиентов"</code>.</td>
+            </tr>
+            <tr>
+              <td><code>__numbering__</code></td>
+              <td><code>dict</code></td>
+              <td>
+                Шаблон сквозной нумерации:<br>
+                <code>{"prefix": "INV", "field": "number", "pattern": "{prefix}-{year}-{seq:06d}"}</code><br>
+                Переменные: <code>{prefix}</code>, <code>{year}</code> (4 цифры), <code>{month}</code> (2 цифры), <code>{seq:0Nd}</code> (порядковый номер с N нулями). Счётчик автоматически сбрасывается для нового года/месяца!
+              </td>
+            </tr>
+            <tr>
+              <td><code>__defaults__</code></td>
+              <td><code>dict</code></td>
+              <td>
+                Значения по умолчанию для формы создания новой записи:<br>
+                <code>{"status": "Черновик", "created_date": lambda db: datetime.date.today()}</code>
+              </td>
+            </tr>
+            <tr>
+              <td><code>__primary_key__</code></td>
+              <td><code>str</code></td>
+              <td>Имя первичного ключа (по умолчанию <code>"id"</code>, INTEGER PRIMARY KEY AUTOINCREMENT).</td>
+            </tr>
+            <tr>
+              <td><code>__list_columns__</code> / <code>__list_order__</code></td>
+              <td><code>tuple</code> / <code>str</code></td>
+              <td>Состав и порядок колонок списка, начальная сортировка: <code>__list_columns__ = ("name", "price")</code>, <code>__list_order__ = "-price"</code>.</td>
+            </tr>
+            <tr>
+              <td><code>__form_groups__</code> / <code>__form_tabs__</code></td>
+              <td><code>dict[str, str]</code></td>
+              <td>Группировка полей и распределение реквизитов/табличных частей по вкладкам формы (<code>__form_table_tabs__</code> для таблиц).</td>
+            </tr>
+            <tr>
+              <td><code>__form__</code> / <code>__form_class__</code></td>
+              <td><code>Form</code> / <code>type[EntityForm]</code></td>
+              <td>Декларативная компоновка кастомной формы (<code>FormRow</code>, <code>FormColumn</code>, <code>FormGroup</code>, <code>FormTabs</code>, <code>FormTable</code>, <code>FormButton</code>) и/или программируемый контроллер <code>@form_for(Entity)</code>.</td>
+            </tr>
+            <tr>
+              <td><code>__form_visible_when__</code> / <code>__required_when_visible__</code></td>
+              <td><code>dict</code> / <code>tuple</code></td>
+              <td>Условная видимость и обязательность полей по значению флага или выбора: <code>{"address": ("delivery", True)}</code>.</td>
+            </tr>
+            <tr>
+              <td><code>__workflow__</code> / <code>__print_form__</code></td>
+              <td><code>Workflow</code> / <code>PrintForm</code></td>
+              <td>Маршрут согласования статусов (<code>Transition</code>) и печатная HTML/PDF-форма документа.</td>
+            </tr>
+            <tr>
+              <td><code>__owner_field__</code> / <code>__permissions__</code></td>
+              <td><code>str</code> / <code>dict</code></td>
+              <td>Ограничение доступа по владельцу, ролям (<code>__field_read_roles__</code>, <code>__field_write_roles__</code>, <code>__command_roles__</code>) и контроль хронологии <code>__sequence__ = True</code>.</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <!-- SUBSECTION 4: FIELDS -->
+        <h2>4. Дескрипторы всех полей (`Field`)</h2>
+        <p>Все поля поддерживают автоматический вывод названий: если аргумент <code>display_name</code> опущен, он формируется из имени переменной (<code>unit_price</code> → <code>"Unit price"</code>).</p>
+        <table class="table-custom">
+          <thead>
+            <tr>
+              <th>Дескриптор</th>
+              <th>Виджет UI</th>
+              <th>SQLite колонка</th>
+              <th>Параметры</th>
+              <th>Пример</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>String</code></td>
+              <td>QLineEdit / QPlainTextEdit</td>
+              <td>VARCHAR / TEXT</td>
+              <td><code>required=False</code>, <code>max_length=None</code>, <code>read_only=False</code>, <code>default=None</code>, <code>multiline=False</code>, <code>placeholder=""</code></td>
+              <td><code>desc = String("Описание", multiline=True, placeholder="Комментарий")</code></td>
+            </tr>
+            <tr>
+              <td><code>Integer</code></td>
+              <td>QSpinBox</td>
+              <td>INTEGER</td>
+              <td><code>required=False</code>, <code>min_value=None</code>, <code>max_value=None</code>, <code>default=0</code></td>
+              <td><code>qty = Integer("Кол-во", min_value=1, default=1)</code></td>
+            </tr>
+            <tr>
+              <td><code>Decimal</code> (алиас <code>D</code>)</td>
+              <td>QDoubleSpinBox</td>
+              <td>NUMERIC(p, s)</td>
+              <td><code>precision=10</code>, <code>scale=2</code>, <code>min_value=None</code>, <code>max_value=None</code>, <code>currency=None</code></td>
+              <td><code>price = D("Цена", precision=12, scale=2, min_value=0)</code></td>
+            </tr>
+            <tr>
+              <td><code>Boolean</code></td>
+              <td>QCheckBox</td>
+              <td>BOOLEAN</td>
+              <td><code>default=False</code></td>
+              <td><code>is_done = Boolean("Выполнено", default=False)</code></td>
+            </tr>
+            <tr>
+              <td><code>Date</code></td>
+              <td>QDateEdit (календарь)</td>
+              <td>DATE</td>
+              <td><code>required=False</code>, <code>default=datetime.date.today</code></td>
+              <td><code>due = Date("Срок оплаты", default=datetime.date.today)</code></td>
+            </tr>
+            <tr>
+              <td><code>DateTime</code></td>
+              <td>QDateTimeEdit (календарь + ЧЧ:ММ)</td>
+              <td>DATETIME</td>
+              <td><code>required=False</code>, <code>default=datetime.datetime.now</code></td>
+              <td><code>deadline = DateTime("Дедлайн", required=True)</code></td>
+            </tr>
+            <tr>
+              <td><code>Time</code></td>
+              <td>QTimeEdit (ЧЧ:ММ)</td>
+              <td>VARCHAR(5)</td>
+              <td><code>required=False</code>, <code>default=datetime.time(9, 0)</code></td>
+              <td><code>start_time = Time("Время начала")</code></td>
+            </tr>
+            <tr>
+              <td><code>Choice</code></td>
+              <td>Группа QCheckBox / QComboBox</td>
+              <td>VARCHAR</td>
+              <td><code>choices=[("VAL", "Label")]</code>, <code>multi=True|False</code>, <code>separator="|"</code></td>
+              <td><code>priority = Choice("Приоритет", choices=[("H", "Высокий")], multi=False)</code></td>
+            </tr>
+            <tr>
+              <td><code>Ref</code></td>
+              <td>QComboBox (со списком)</td>
+              <td>INTEGER FK</td>
+              <td><code>target: type</code>, <code>representation_field="name"</code>, <code>auto_fill="поле"</code>, <code>related_list</code>, <code>choice_filter</code>, <code>create_from</code>, <code>basis_fields</code>, <code>basis_tables</code>, <code>on_delete</code>, <code>required=False</code></td>
+              <td><code>client = Ref(Customer, "Клиент", auto_fill="phone")</code></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>Поддержка подсказок и автодополнения в IDE:</h3>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python"># Вариант 1: Type hints + дескриптор (максимальная информативность)
+class Student(MasterData):
+    name: str = String("Имя", required=True)
+    age: int = Integer("Возраст", default=18)
+    deadline: datetime.datetime = DateTime("Дедлайн")
+
+# Вариант 2: Чистые type hints (минималистичный стиль)
+class Student(MasterData):
+    name: str
+    age: int = 18
+    is_active: bool = True
+
+# Вариант 3: Классический стиль фреймворка
+class Student(MasterData):
+    name = String("Имя", required=True)
+    age = Integer("Возраст", default=18)
+
+# Программная интроспекция полей:
+Student.field_names()  # -> ['name', 'age', 'is_active']
+Student.fields()       # -> dict с дескрипторами полей
+Student.name           # -> возвращает дескриптор поля StringField
+</code></pre>
+        </div>
+
+        <!-- SUBSECTION 5: LINE ITEMS -->
+        <h3>Колонки списка</h3>
+        <p>В редакторе объекта Studio нажмите «Настроить колонки списка». Отметьте нужные поля,
+          перетащите их в нужном порядке и при желании выберите начальную сортировку.
+          В Python те же настройки доступны через <code>__list_columns__ = ("price", "name")</code>
+          и <code>__list_order__ = "-price"</code>.</p>
+
+        <h3>Отбор по полям</h3>
+        <p>В основном списке нажмите «Отбор…», отметьте поля и задайте условия.
+          Можно сравнить числа и даты, найти часть текста или проверить, заполнено ли поле.
+          Условие «Диапазон» включает обе границы. Для поля с датой и временем укажите время обеих границ.
+          Все условия действуют одновременно вместе с текстовым поиском. При переходе из списка
+          в карточку и обратно сохраняются поиск, отбор, сортировка и выделенная запись, если она
+          по-прежнему подходит под условия. Поиск, отбор и сортировка сохраняются в базе между запусками,
+          отдельно для каждой учётной записи. Чтобы убрать условия,
+          нажмите «Сбросить» и примените изменения.</p>
+
+        <p>Для часто используемого отбора выберите «Варианты → Сохранить вариант…» и введите название.
+          Команда «Открыть вариант…» восстановит его поиск, отбор и сортировку.
+          Варианты хранятся отдельно для каждого списка и каждой учётной записи.</p>
+
+        <h3>Выгрузка списка в CSV</h3>
+        <p>В основном списке справочника или документа выберите «CSV → Выгрузить список…».
+          Выгрузка берёт видимые колонки и результаты текущего поиска в порядке сортировки,
+          с подписями, отображаемыми в таблице. Для обратной загрузки используйте шаблон импорта.</p>
+
+        <h3>Импорт справочника из CSV</h3>
+        <p>В списке справочника откройте «CSV → Сохранить шаблон CSV…», чтобы получить файл с заголовками
+          доступных полей. Заполните строки и выберите «CSV → Импорт CSV…».
+          Если файл уже есть, сохраните его в UTF-8, оставив первой строкой
+          заголовки колонок. Если заголовки совпадают с именами полей Python или их подписями,
+          DECUI сопоставит их автоматически. При несовпадении откроется диалог, где можно назначить поле
+          или пропустить лишнюю колонку. Для ссылки укажите ID или точное название записи.
+          Если название состоит из цифр, напишите <code>название:123</code>. Если названия совпадают,
+          укажите ID нужной записи. Для дат используйте формат ISO.
+          Пустые ячейки оставляют значения по умолчанию. Studio и готовое приложение используют те же метаданные,
+          поэтому дополнительные настройки импорта не нужны. Проверьте предпросмотр и подтвердите импорт.</p>
+        <p>Чтобы обновить записи, включите свойство «Уникальное» у строкового или целочисленного поля, например артикула.
+          При импорте выберите это поле как ключ. Строки с найденным ключом обновляются, остальные создаются при наличии права.
+          Пустые ячейки при обновлении оставляют прежние значения. Если сохранение одной из строк не удалось,
+          изменения по всему файлу откатываются.</p>
+
+        <h3>Кнопки действий в Studio</h3>
+        <p>Напишите в редакторе объекта метод, который можно вызвать без аргументов, кроме <code>self</code>.
+          Нажмите «Кнопки действий…», выберите метод и задайте подпись кнопки.
+          Если метода ещё нет, нажмите «Создать метод…». После сохранения Studio выделит
+          <code>pass</code> в заготовке, чтобы его можно было сразу заменить своим кодом.
+          Редактор подсвечивает Python, автоматически продолжает отступ при Enter и вставляет пробелы при Tab.
+          Если проверка или запуск завершается ошибкой в пользовательском Python-коде, кнопка «К строке ошибки»
+          открывает соответствующий редактор. Если код изменился после запуска, Studio показывает снимок
+          сгенерированного файла. При предпросмотре ошибки сохранения, действий и отчётов попадают
+          в журнал сразу, даже когда приложение продолжает работать.
+          Studio добавит команду к форме. Если в проекте включены учётные записи, в колонке «Роли»
+          можно перечислить, кто вправе выполнить команду. Пустая ячейка оставляет команду доступной
+          тем, у кого есть право изменения записи.</p>
+
+        <h3>Проведение из Python</h3>
+        <p>В бизнес-логике используйте <code>db.post(document)</code>. DECUI проверит права,
+          заполнение и последовательность, выполнит команду проведения и заменит движения.
+          При ошибке запись и движения откатываются. Диалог формы использует тот же метод.
+          Чтобы вернуть сохранённый документ в черновик и удалить его движения, нажмите
+          «Отменить проведение» или вызовите <code>document = db.unpost(document)</code>.
+          Кнопка «Движения» открывает строки регистров этого документа по вкладкам.
+          Для обычной команды формы используйте <code>db.execute_command(document, "method_name")</code>.
+          Сохранение и обновление движений команды проходят в одной транзакции.</p>
+
+        <h3>Создание на основании</h3>
+        <p>Для примера откройте в Studio «Шаблоны → Заказы и накладные» и нажмите «Запустить».
+          В разделе «Склад → Заказы» откройте готовый заказ и выберите
+          «Создать на основании → Создать накладную». Проведите накладную и откройте отчёт
+          «Остатки товаров», чтобы увидеть результат.</p>
+        <p>Чтобы из карточки клиента открыть новую заявку, добавьте в заявку поле «Ссылка» на клиента.
+          Заполните «Команда на исходной записи», например «Создать заявку».
+          В сохранённой карточке клиента откройте «Создать на основании» и выберите эту команду.
+          Studio подставит клиента в новую заявку, которую можно заполнить и сохранить.
+          Чтобы заполнить другие поля заявки, нажмите «Выбрать поля» и сопоставьте поля совместимых типов.
+          Значения берутся из сохранённой исходной записи. В Python задайте соответствия от поля заявки
+          к полю клиента через <code>basis_fields={"comment": "notes"}</code> в настройках <code>Ref</code>.</p>
+        <p>Для переноса строк нажмите «Выбрать таблицы и колонки», откройте вкладку нужной таблицы,
+          выберите исходную таблицу и сопоставьте колонки. Строки переносятся в порядке исходной записи.
+          В Python используйте <code>basis_tables={"Items": {"source": "Lines", "columns": {"qty": "quantity"}}}</code>.</p>
+
+        <p>При переименовании поля или таблицы через Studio обновляются ссылки в настройках проекта,
+          включая начальные данные, движения, отчёты и перенос на основании. Для существующей базы
+          откройте «Приложение → Миграция базы → Переименовать колонки…» и укажите прежнее и текущее имена.
+          Для проверки без запуска приложения выберите «Действия → Проверить миграцию на копии…»
+          и укажите резервную копию. В журнале Studio видно, какие таблицы и колонки переименованы,
+          какие уже существуют под текущими именами и где отсутствуют прежние данные для переноса.
+          Экспортированный проект можно проверить из терминала командой
+          <code>decui check app.py --backup backup.sqlite3</code>.
+          В Python передайте соответствие при создании приложения, например
+          <code>ERPApplication(app_id="orders", column_renames={"Order": {"old_note": "note"}, "Order.Items": {"qty": "quantity"}})</code>.
+          Для переноса строк при смене имени табличной части используйте
+          «Приложение → Переименовать табличные части…» или
+          <code>table_part_renames={"Order": {"OldItems": "Items"}}</code>.
+          Переименования табличных частей и их колонок можно проверить за один запуск на копии базы.
+          Переименование самих объектов и изменение типов требуют отдельной миграции.</p>
+        <h3>Условная видимость полей</h3>
+        <p>В редакторе необязательного поля выберите «Показывать по условию» и укажите флажок
+          или поле с одним вариантом выбора. Например, адрес можно показывать только при включённой доставке.
+          Отметьте «Требовать значение, когда поле показано», чтобы пустое поле блокировало сохранение
+          при выполнении условия. Скрытие сохраняет введённое значение. В Python задайте
+          <code>__form_visible_when__ = {"address": ("delivery", True)}</code> и при необходимости
+          <code>__required_when_visible__ = ("address",)</code>.</p>
+
+        <h3>Порядок полей, вкладки и группы</h3>
+        <p>В таблице полей Studio перетащите номер строки или выберите строку и нажмите «Выше» или «Ниже».
+            Этот порядок используется внутри групп формы и при отображении столбцов табличных частей.</p>
+        <p>В DECUI Studio откройте поле объекта и заполните «Группа на форме».
+            Поля с одинаковым названием появятся в одном блоке. В Python добавьте в класс объекта
+            <code>__form_groups__ = {"price": "Стоимость"}</code>.</p>
+        <p>Чтобы поместить поле на вкладку, заполните «Вкладка на форме» или задайте
+            <code>__form_tabs__ = {"price": "Учёт"}</code> в классе объекта.
+            Поля без вкладки отображаются над вкладками. В редакторе табличной части также можно
+            указать «Вкладка на форме». Если оставить настройку пустой, таблица будет под полями.
+            Если в строке есть ошибка заполнения, форма откроет вкладку и выделит проблемную ячейку.
+            Кнопка «Вставить строки…» принимает ячейки из электронной таблицы без заголовков,
+            в порядке доступных колонок. Строки добавляются в черновик формы.
+            Справа в редакторе поля Studio обновляет предпросмотр при изменении подписи, типа, вкладки или группы.</p>
+
+        <h3>Кастомные формы (<code>__form__ = Form(...)</code> и <code>@form_for</code> / <code>EntityForm</code>)</h3>
+        <p>Для точной многоколоночной компоновки и программируемого поведения карточки опишите
+          <code>__form__ = Form(...)</code> в классе объекта или привяжите контроллер <code>EntityForm</code>
+          через декоратор <code>@form_for(Entity)</code>. Эти же формы редактируются визуально на вкладке
+          <b>«Форма»</b> в DECUI Studio:</p>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">from decui import (
+    EntityForm, Form, FormButton, FormColumn, FormDivider,
+    FormField, FormGroup, FormLabel, FormRow, FormTab, FormTable, FormTabs, form_for,
+)
+
+@form_for(ServiceOrder)
+class ServiceOrderForm(EntityForm):
+    layout = Form(
+        FormLabel("Заказ-наряд", style="heading"),
+        FormRow(
+            FormColumn("number", "date", "posted"),
+            FormColumn("client", FormField("address", visible_when=("need_delivery", True))),
+        ),
+        FormDivider(),
+        FormTabs(
+            FormTab("Работы", FormTable("Lines", title="Состав работ", min_height=220)),
+            FormTab("Дополнительно", FormGroup("Заметки", "notes", collapsible=True)),
+        ),
+        FormRow("total", FormButton("calc"), FormButton("post", primary=True)),
+    )
+
+    def on_open(self) -> None:
+        self.set_enabled("address", bool(self.get_value("need_delivery")))
+
+    def on_field_changed(self, field_name: str, value: object) -> None:
+        if field_name == "need_delivery":
+            self.set_enabled("address", bool(value))</code></pre>
+        </div>
+
+        <p>У <code>Ref</code> параметр <code>related_list</code> открывает дочерние записи
+          в карточке родителя, <code>choice_filter={"owner": "customer"}</code> ограничивает
+          варианты в шапке, а <code>auto_fill="phone"</code> копирует значение.
+          В Studio для ссылок доступны поля представления (<code>representation_field</code>),
+          автоподстановка (<code>auto_fill</code>) и кнопка «Подобрать…» для <code>choice_filter</code>.
+          <a href="#step-2">Примеры трёх настроек</a>.</p>
+
+        <h3>Инструменты разработки и работа с данными в Studio</h3>
+        <p>В DECUI Studio можно вести проект целиком без ручного переключения в терминал:</p>
+        <ul>
+          <li><b>Импорт Python, заготовки и Undo/Redo:</b> через «Действия → Импортировать Python (app.py)…» существующее
+            приложение загружается в визуальный редактор; кнопка «Добавить из заготовки» вставляет типовые справочники
+            и документы, а отмена/повтор изменений структуры защищают от случайных правок.</li>
+          <li><b>Визуальные расчёты, проверки и полная настройка:</b> кнопка «Расчёты и проверки…» без кода создаёт
+            <code>before_save()</code> (формулы строк, итоги таблиц, подстановку актуальной цены из регистра сведений)
+            и <code>on_validate()</code>; доступны скрытые поля (<code>visible</code>), шаблоны нумерации,
+            <code>__sequence__</code>, <code>latest_only</code> (срез последних регистра сведений), встроенные диаграммы
+            <code>BarChart</code> и условное оформление строк отчёта.</li>
+          <li><b>Предпросмотр формы, отчёта и ER-схема:</b> кнопка «Предпросмотр формы» показывает карточку с реальными
+            начальными данными, в «Отчётах» есть мгновенный «Предпросмотр» результата, а вкладка «Обзор» рисует
+            интерактивную схему связей проекта с экспортом в PNG и диагностикой.</li>
+          <li><b>Редактор Python:</b> нумерация строк, подсветка синтаксиса, <code>Tab</code>/<code>Shift+Tab</code>,
+            поиск и замена (<code>Ctrl+F</code> / <code>Ctrl+H</code>), переход к строке (<code>Ctrl+G</code>),
+            комментирование (<code>Ctrl+/</code>), автодополнение (<code>Ctrl+Space</code>), подсветка строки ошибки
+            и меню «Шаблон кода».</li>
+          <li><b>Рабочая база, инспектор SQLite и захват данных:</b> в «Инспекторе базы данных» доступны просмотр таблиц,
+            экспорт в CSV и read-only SQL-запросы (<code>SELECT</code>/<code>PRAGMA</code>); начальные записи можно
+            загрузить прямо из базы («Загрузить из базы…»), запускать сгенерированные тесты («Запустить автотест проекта»)
+            и экспортировать полный проект (<code>app.py</code>, <code>test_app.py</code>, <code>README.md</code>, <code>.gitignore</code>).</li>
+        </ul>
+
+        <h2>5. Табличные части и спецификации (`@line_items` / `@tab_part`)</h2>
+        <p>Табличные части объявляются как внутренние классы с декоратором <code>@line_items</code>:</p>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">@transaction
+class Invoice(Transaction):
+    customer = Ref(Customer, "Клиент", required=True)
+    total    = D("Итого", read_only=True)
+
+    @line_items
+    class Items:
+        product  = Ref(Product, "Товар", required=True)
+        quantity = Integer("Количество", default=1, min_value=1)
+        price    = D("Цена", precision=10, scale=2)
+        amount   = D("Сумма", precision=10, scale=2, read_only=True)
+
+    # Работа со строками через коллекцию self.Items (LineItemsCollection):
+    @action("Пересчитать")
+    def recalc(self):
+        # 1. Обход строк
+        for row in self.Items:
+            row["amount"] = Decimal(str(row.get("quantity") or 0)) * Decimal(str(row.get("price") or 0))
+
+        # 2. Быстрый подсчет итога по любой колонке
+        self.total = self.Items.total("amount")
+
+    def add_standard_item(self, product_obj, qty=1):
+        # 3. Программное добавление новой строки в спецификацию:
+        self.Items.add(product=product_obj.id, quantity=qty, price=product_obj.price, amount=qty * product_obj.price)</code></pre>
+        </div>
+
+        <div class="callout tip">
+          <div class="callout-title">Авторасчет и управление строками в UI</div>
+          <ul>
+            <li>Если колонки названы <code>price</code>, <code>quantity</code> и <code>amount</code>, встроенный интерфейс автоматически рассчитывает произведение прямо в ячейке при вводе!</li>
+            <li>Интерфейс таблицы снабжен кнопками «Добавить строку», «Удалить строку», «Вверх» и «Вниз».</li>
+          </ul>
+        </div>
+
+        <!-- SUBSECTION 6: ACTIONS & VALIDATION -->
+        <h2>6. Действия на форме, бизнес-логика и валидация (`@action`)</h2>
+        <p><code>before_save(db)</code> действует и в форме, и при прямом сохранении.
+          Передайте <code>db.save(entity, validate=True)</code>, чтобы также вызвать <code>on_validate()</code>.</p>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">import datetime
+from decui import action
+
+@transaction
+class ProjectTask(Transaction):
+    title        = String(required=True)
+    deadline     = DateTime(default=datetime.datetime.now)
+    is_completed = Boolean(default=False)
+
+    @action("Завершить задачу")
+    def complete(self):
+        # Валидация правил: выброс ValueError отменяет сохранение и показывает диалог пользователю
+        if self.is_completed:
+            raise ValueError("Задача уже завершена!")
+
+        self.is_completed = True
+        self.post() # Проведение документа
+
+    @action("Продлить на неделю")
+    def extend(self):
+        # Стандартная арифметика дат Python (datetime + timedelta)
+        current = self.deadline or datetime.datetime.now()
+        self.deadline = current + datetime.timedelta(days=7)</code></pre>
+        </div>
+
+        <!-- SUBSECTION 7: REGISTERS -->
+        <h2>7. Регистры остатков (`@ledger`) и сведений (`@history_register`)</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python"># 1. Балансовый регистр (Event Sourcing)
+@ledger
+class WarehouseStock(Ledger):
+    warehouse = Dimension("Склад")    # Разрез аналитики
+    product   = Dimension("Товар")    # Разрез аналитики
+    quantity  = Metric("Остаток")     # Суммируемый ресурс
+
+# В транзакции:
+def get_ledger_entries(self):
+    return [
+        LedgerEntry(
+            register=WarehouseStock,
+            dimensions={"warehouse": self.warehouse, "product": row["product"]},
+            resources={"quantity": row["quantity"]},
+            is_income=True, # True = приход (+), False = расход (-)
+        )
+        for row in self.Items
+    ]
+
+# Запрос мгновенного баланса:
+balances = get_ledger_balance(db, WarehouseStock, warehouse=1, group_by=["product"])
+
+@history_register
+class Prices:
+    product = RefDimension(Product, &quot;Товар&quot;)
+    supplier = RefDimension(Supplier, &quot;Поставщик&quot;)
+    price = Resource(&quot;Цена&quot;)
+
+latest = get_latest(db, Prices, on_date=order.date,
+                    product=product.id, supplier=order.supplier)</code></pre>
+        </div>
+
+        <!-- SUBSECTION 8: REPORTS -->
+        <h2>8. Параметрические отчёты (`@report` / `QueryReport`)</h2>
+        <p><code>execute(db, **params)</code> получает параметры формы по именам.
+          Сопоставьте их с условиями запроса и возвращайте список словарей с ключами из <code>Column</code>.
+          Перед обходом строк документа загружайте его через <code>db.get(Class, entity.id)</code>.</p>
+        <p>Поддерживают автоматический запуск при открытии (<code>auto_run = True</code>), сортировку с закреплением строки «Итого» внизу, <b>экспорт в CSV</b> и переход к записи по двойному клику (<code>_entity_class</code> + <code>_entity_id</code>).</p>
+        <table class="table-custom">
+          <thead>
+            <tr>
+              <th>Параметр `Column`</th>
+              <th>Тип</th>
+              <th>Описание</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>title</code></td>
+              <td><code>str</code></td>
+              <td>Текст в заголовке колонки таблицы.</td>
+            </tr>
+            <tr>
+              <td><code>field</code></td>
+              <td><code>str</code></td>
+              <td>Имя ключа в словарях строк, возвращаемых методом <code>execute()</code>.</td>
+            </tr>
+            <tr>
+              <td><code>width</code></td>
+              <td><code>int</code></td>
+              <td>Ширина колонки в пикселях (по умолчанию <code>150</code>; <code>0</code> — растянуть на оставшуюся ширину).</td>
+            </tr>
+            <tr>
+              <td><code>align</code></td>
+              <td><code>"left" | "right" | "center"</code></td>
+              <td>Выравнивание текста в ячейках (для чисел рекомендуется <code>"right"</code>).</td>
+            </tr>
+            <tr>
+              <td><code>aggregate</code></td>
+              <td><code>"sum" | "avg" | "min" | "max" | "count"</code></td>
+              <td>Функция подсчета итогов в подвале таблицы отчета.</td>
+            </tr>
+            <tr>
+              <td><code>format</code></td>
+              <td><code>str</code></td>
+              <td>Форматная строка Python (например: <code>"{:,.2f}"</code>).</td>
+            </tr>
+            <tr>
+              <td><code>suffix</code> / <code>prefix</code></td>
+              <td><code>str</code></td>
+              <td>Префикс или суффикс (например: <code>suffix=" руб."</code>).</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>Параметры формы отчета:</h3>
+        <p><code>DateParam</code>, <code>StringParam</code>, <code>IntegerParam</code>, <code>DecimalParam</code>, <code>BooleanParam</code>, <code>RefParam("Метка", Target)</code>, <code>ChoiceParam(choices=[...])</code>.</p>
+
+        <p><code>RefParam("Поставщик", Supplier, from_record=True)</code> добавляет отчёт в меню
+          «Отчёты» сохранённой карточки <code>Supplier</code> и подставляет её идентификатор.
+          При <code>auto_run=True</code> отчёт формируется после заполнения фильтра.</p>
+
+        <h3>Стилизация строк в отчетах (`_style`):</h3>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">def execute(self, db, **params):
+    return [
+        {"task": "Завершить релиз", "status": "Готово", "_style": "completed"}, # зачёркнутый серый
+        {"task": "Провести встречу", "status": "В работе", "_style": "current"}, # жирный шрифт
+        {"task": "Срочный баг", "status": "Критично", "_color": "#d32f2f", "_bold": True}, # красный цвет
+    ]</code></pre>
+        </div>
+
+        <!-- SUBSECTION 9: ACTIVE RECORD & PERSISTENCE -->
+        <h2>9. Методы Active Record и сериализация</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python"># Сохранение и удаление прямо на экземпляре:
+item = Product(name="Монитор", price=Decimal("15000.00"))
+item.save(db)
+item.delete(db)
+
+# Класс-методы выборки и операторы фильтрации:
+item = Product.get(db, 1)            # по ID
+all_items = Product.all(db)          # все записи
+active = Product.filter(db, is_active=True) # точное совпадение
+expensive = Product.filter(db, price__gte=Decimal("1000"), order_by="-price", limit=10)
+by_name = Product.filter(db, name__icontains="монитор") # поиск подстроки
+
+# Жизненные хуки сущности (переопределяются в классе):
+# on_validate(self) -> list[str]
+# before_save(self, db), after_save(self, db), before_delete(self, db)
+
+# Сериализация:
+data = item.to_dict()                # dict со всеми полями и строками
+copy = Product.from_dict(data)       # восстановление объекта</code></pre>
+        </div>
+
+        <!-- SUBSECTION 10: REMINDERS & DIALOGS -->
+        <h2>10. Сервис напоминаний и диалоги (`ReminderService`)</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">from decui import ReminderService, celebrate_goal_completed
+
+# Включение в приложении:
+app.enable_reminders(
+    [GoalTask, ProjectTask],
+    date_field="deadline",
+    done_field="is_completed",
+    notify_before_minutes=60, # уведомление за 1 час до срока
+)
+
+# Показ поздравительного окна при завершении цели/задачи:
+celebrate_goal_completed(message="Поздравляем! Цель успешно достигнута!")</code></pre>
+        </div>
+
+        <!-- SUBSECTION 11: CLI & BUILD -->
+        <h2>11. Сборка в один файл (.exe) и консольный CLI</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-bash">decui new my_orders --template orders
+decui check my_orders
+decui test -q my_orders
+decui run my_orders</code></pre>
+        </div>
+        <p>Для краткого вывода pytest запустите <code>decui test -q test_app.py</code>.
+          <code>decui check</code> указывает, в каком поле, строке документа, параметре отчёта или измерении регистра
+          используется незарегистрированная ссылочная модель. См. <a href="#step-7">сборку приложения через PyInstaller</a>.</p>
+
+        <!-- SUBSECTION 12: PITFALLS & FAQ -->
+        <h2>12. Частые вопросы и архитектурные тонкости (FAQ)</h2>
+        <div class="callout info">
+          <div class="callout-title">1. Загрузка спецификаций: почему <code>db.list()</code> не возвращает строки?</div>
+          Методы <code>db.list(Class)</code> и <code>db.filter(Class, ...)</code> по умолчанию загружают шапки записей. Чтобы редактировать или проводить документы с табличными частями, загрузите их через <code>db.get(Class, id)</code> или передайте <code>include_table_parts=True</code> в выборку. Попытка сохранить шапку такой записи вызовет <code>ValueError</code>.
+        </div>
+
+        <div class="callout tip">
+          <div class="callout-title">2. Живой поиск, быстрое создание Ref (+) и сортировка в списках</div>
+          В списках <code>ListView</code> можно искать с помощью <kbd>Ctrl+F</kbd>, сортировать числа, даты
+          и суммы, видеть названия связанных записей и подтверждать удаление.
+          Клавиша <kbd>Esc</kbd> в поле поиска очищает запрос.
+          Кнопка «Сбросить» также снимает отбор по полям. <kbd>F5</kbd> обновляет список и сохраняет выбор,
+          если запись по-прежнему видна. В формах <code>AutoForm</code> у ссылочных полей есть поиск и кнопка
+          <code>+</code> для создания элемента справочника без закрытия текущей формы.
+          Вложенная карточка запрашивает решение о несохранённых правках при закрытии или нажатии <kbd>Esc</kbd>.
+        </div>
+
+        <div class="callout tip">
+          <div class="callout-title">3. Как обновляется схема базы данных при добавлении новых полей?</div>
+          DECUI отслеживает хэш схемы и выполняет <b>неразрушающий апгрейд</b> (<code>ALTER TABLE ADD COLUMN</code>) при добавлении новых полей — существующие данные пользователей сохраняются!
+        </div>
+
+        <div class="callout info">
+          <div class="callout-title">4. Как обрабатываются ошибки базы данных и удаление проведённых документов?</div>
+          На уровне UI ошибки ограничений SQLite/SQLAlchemy (<code>UNIQUE</code>, <code>FOREIGN KEY</code>, <code>NOT NULL</code>, блокировка БД) автоматически переводятся в понятные русскоязычные сообщения, а технические подробности скрываются в деталях диалога. При удалении документа через <code>db.delete(doc)</code> или кнопку «Удалить» в списке все его движения в регистрах очищаются автоматически в той же транзакции.
+        </div>
+
+        <div class="step-footer">
+          <button class="btn btn-secondary" onclick="goToStep(8)">⬅ Назад</button>
+          <button class="btn btn-primary" onclick="markCompletedAndNext(9)">Далее: Полный гайд ➔</button>
+        </div>
+      </section>
+
+      <!-- STEP 10: FULL DEVELOPER GUIDE -->
+      <section class="step-section" id="step-10">
+        <div class="step-tag">Руководство разработчика</div>
+        <h1>Полный гайд по DECUI: архитектура, права и практики</h1>
+        <p>Сквозное руководство по построению настольных учётных систем на DECUI — от жизненного цикла сохранения и маршрутов согласования до прав доступа, печатных форм и чек-листа лучших практик.</p>
+
+        <h2>1. Жизненный цикл сохранения и проведения</h2>
+        <p>Единые правила в хуках класса работают одинаково и в форме <code>AutoForm</code>, и при прямых вызовах <code>db.save()</code> / <code>db.post()</code> в Python и тестах:</p>
+        <table class="table-custom">
+          <thead>
+            <tr>
+              <th>Этап / метод</th>
+              <th>Когда выполняется</th>
+              <th>Назначение</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>on_validate(self)</code></td>
+              <td>В форме всегда; в Python при <code>db.save(doc, validate=True)</code> и <code>db.post(doc)</code></td>
+              <td>Возвращает список ошибок <code>list[str]</code> без побочных эффектов.</td>
+            </tr>
+            <tr>
+              <td><code>before_save(self, db)</code></td>
+              <td>При каждом сохранении (в форме и в Python)</td>
+              <td>Пересчёт итогов, подстановка цен, бизнес-проверки (<code>ValueError</code> откатывает запись).</td>
+            </tr>
+            <tr>
+              <td><code>after_save(self, db)</code></td>
+              <td>После сохранения шапки и строк в транзакции</td>
+              <td>Пост-обработка после фиксации данных.</td>
+            </tr>
+            <tr>
+              <td><code>before_delete</code> / <code>after_delete</code></td>
+              <td>При удалении через <code>db.delete(obj)</code></td>
+              <td>Проверки и очистка; движения регистров документа удаляются автоматически в той же транзакции.</td>
+            </tr>
+            <tr>
+              <td><code>db.post(doc)</code> / <code>db.unpost(doc)</code></td>
+              <td>Проведение или отмена проведения документа</td>
+              <td>Проверяет права, последовательность <code>__sequence__</code>, запускает команду и переписывает движения регистров.</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h2>2. Маршруты согласования (<code>Workflow</code>)</h2>
+        <p>Для управления статусами, ролями и назначенными согласующими задайте атрибут <code>__workflow__</code> в классе сущности:</p>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">from decui import Document, String, Transition, Workflow, document
+
+@document
+class Invoice(Document):
+    status = String("Статус", default="Черновик", read_only=True)
+    approval_assignee = String("Согласующий")
+
+    __workflow__ = Workflow(
+        field="status",
+        initial="Черновик",
+        states=("Черновик", "На согласовании", "Утверждён"),
+        transitions=(
+            Transition("На согласование", "Черновик", "На согласовании", roles=("manager", "admin")),
+            Transition("Утвердить", "На согласовании", "Утверждён", roles=("admin",), assigned_only=True),
+        ),
+        post_states=("Утверждён",),  # проводить можно только утверждённый документ
+    )
+
+# Программный переход и история:
+invoice = db.transition(invoice, "На согласование")
+events = db.workflow_history(invoice)</code></pre>
+        </div>
+        <p>В карточке сохранённого документа автоматически появляются кнопки доступных текущей роли переходов и кнопка «История».</p>
+
+        <h2>3. Учётные записи и разграничение прав</h2>
+        <p>Передайте <code>local_accounts=True</code> в <code>ERPApplication(...)</code>, чтобы при первом запуске создать администратора и требовать вход по логину/паролю. На уровне сущности доступны настройки:</p>
+        <ul>
+          <li><code>__owner_field__ = "author"</code> — доступ к записи остаётся у её создателя и роли <code>admin</code> (плюс назначенный согласующий для перехода).</li>
+          <li><code>__permissions__</code> — матрица операций <code>{"read": (...), "create": (...), "update": (...), "delete": (...), "post": (...)}</code>.</li>
+          <li><code>__field_read_roles__</code> / <code>__field_write_roles__</code> — скрытие и защита отдельных полей и колонок (например, <code>"Items.cost"</code>).</li>
+          <li><code>__command_roles__</code> — ограничение кнопок <code>@action</code> / <code>@command</code> по ролям.</li>
+        </ul>
+
+        <h2>4. Печатные формы (<code>PrintForm</code>)</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">from decui import PrintForm, PrintTable
+
+class Invoice(Document):
+    ...
+    __print_form__ = PrintForm(
+        title="Счёт на оплату",
+        fields=("number", "date", "customer", "total"),
+        tables=(PrintTable(part="Items", columns=("product", "quantity", "price", "amount")),),
+    )</code></pre>
+        </div>
+        <p>Для сохранённого документа в карточке появляется кнопка «Печатная форма» с просмотром HTML и экспортом в PDF. Печать берёт снимок из БД и учитывает <code>__field_read_roles__</code>.</p>
+
+        <h2>5. Сквозной мини-проект: от складов до отчёта по регистрам</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-python">from decui import (
+    Column, Database, Integer, Ledger, LedgerEntry, MasterData, Metric,
+    QueryReport, Ref, RefDimension, String, Transaction,
+    ledger, line_items, master_data, register_report_rows, report, transaction,
+)
+
+@master_data
+class Warehouse(MasterData):
+    name = String("Склад", required=True, unique=True)
+
+@master_data
+class Product(MasterData):
+    name = String("Товар", required=True)
+
+@ledger
+class StockLedger(Ledger):
+    warehouse = RefDimension(Warehouse, "Склад")
+    product = RefDimension(Product, "Товар")
+    qty = Metric("Количество")
+
+@transaction
+class Receipt(Transaction):
+    warehouse = Ref(Warehouse, "Склад", required=True)
+
+    @line_items
+    class Items:
+        product = Ref(Product, "Товар", required=True)
+        qty = Integer("Количество", min_value=1, default=1)
+
+    def get_ledger_entries(self):
+        return [
+            LedgerEntry(
+                register=StockLedger,
+                dimensions={"warehouse": self.warehouse, "product": row["product"]},
+                resources={"qty": row["qty"]},
+                is_income=True,
+            )
+            for row in self.Items
+        ]
+
+@report
+class StockBalanceReport(QueryReport):
+    title = "Остатки по складам"
+    auto_run = True
+    columns = [
+        Column("Склад", "warehouse"),
+        Column("Товар", "product"),
+        Column("Остаток", "qty", align="right", aggregate="sum"),
+    ]
+
+    def execute(self, db: Database, **_kw):
+        return register_report_rows(db, StockLedger, ["warehouse", "product", "qty"])</code></pre>
+        </div>
+
+        <h2>6. Чек-лист лучших практик</h2>
+        <div class="callout tip">
+          <div class="callout-title">7 правил надёжного приложения DECUI</div>
+          <ol>
+            <li>Запуск окна и <code>first_run</code> держите под <code>if __name__ == "__main__":</code>, чтобы корректно работали <code>decui check</code> и тесты.</li>
+            <li>Перед редактированием или проведением загружайте строки через <code>db.get(Class, id)</code> или <code>include_table_parts=True</code>.</li>
+            <li>Для денег и количеств используйте <code>Decimal</code>, а не <code>float</code>.</li>
+            <li>В <code>Report.execute()</code> загружайте справочники одним словарём и возвращайте числа — форматируйте через <code>Column</code>.</li>
+            <li>Бизнес-проверки держите в <code>on_validate()</code> и <code>before_save(db)</code>, чтобы они действовали и в UI, и в Python API.</li>
+            <li>Для хранения базы у пользователей задавайте <code>app_id</code>, а перед обновлением схемы проверяйте копию через <code>decui check --backup</code>.</li>
+            <li>При тестировании нескольких БД изолированные модели создаются автоматически на каждый <code>Database.memory()</code> без конфликтов.</li>
+          </ol>
+        </div>
+
+        <div class="step-footer">
+          <button class="btn btn-secondary" onclick="goToStep(9)">⬅ Назад к API</button>
+          <button class="btn btn-primary" onclick="markCompletedAndNext(10)">Далее: Гайд по DECUI Studio ➔</button>
+        </div>
+      </section>
+
+      <!-- STEP 11 -->
+      <section class="step-section" id="step-11">
+        <div class="step-tag">Визуальная среда разработки</div>
+        <h1>Подробный гайд по DECUI Studio</h1>
+        <p><b>DECUI Studio</b> — встроенная визуальная среда проектирования ERP-приложений. В ней можно создать проект с нуля, импортировать существующий <code>app.py</code>, настроить формы, расчёты, регистры, отчёты с диаграммами, протестировать работу на реальной SQLite-базе и собрать готовый исполняемый файл без ручной рутины.</p>
+
+        <h2>1. Запуск, шаблоны и импорт Python</h2>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-bash">decui-studio [папка_проекта | app.py | project.decui.json]
+# или из клона репозитория:
+uv run --locked decui studio [папка_проекта | app.py | project.decui.json]</code></pre>
+        </div>
+        <p>На стартовом экране или через кнопку <b>«Шаблоны»</b> доступны 6 готовых проектов:</p>
+        <ul>
+          <li><b>Цели и задачи</b> — справочники с иерархией, сроками, отчётом и напоминаниями.</li>
+          <li><b>Товары и накладные</b> — приходные/расходные накладные, движения по регистру накопления, печатная форма и остатки.</li>
+          <li><b>Заказы и накладные</b> — ввод на основании заказа (<code>create_from</code>) с переносом строк табличной части.</li>
+          <li><b>Согласование накладных</b> — маршрут статусов (<code>Workflow</code>), роли, назначение согласующего и права доступа.</li>
+          <li><b>CRM и доставка</b> — зависимые ссылки (<code>choice_filter</code>), условная видимость полей, вкладки/группы и отчёты по строкам.</li>
+          <li><b>Закупки и прайс-листы</b> — регистр сведений цен поставщиков, срез последних (<code>latest_only</code>), автоподстановка цены по дате, расчёт сумм и диаграмма закупок.</li>
+        </ul>
+        <div class="callout tip">
+          <div class="callout-title">📥 Импорт готового приложения</div>
+          Выберите <b>«Действия → Импортировать Python (app.py)…»</b>, чтобы перенести существующий Python-файл DECUI (сущности, табличные части, регистры, отчёты, маршруты согласования и печатные формы) в визуальный редактор Studio.
+        </div>
+
+        <h2>2. Объекты, заготовки и поля</h2>
+        <p>В левой панели <b>«Модель данных»</b> отображаются объекты со значками типа (<b>С</b> — справочник, <b>Д</b> — документ), фильтром, контекстным меню и быстрым переходом к разделам проекта (<i>Настройки</i>, <i>Отчёты</i>, <i>Регистры</i>, <i>Данные</i>, <i>Код app.py</i>, <i>Обзор / ER</i>):</p>
+        <ul>
+          <li><b>Быстрый старт:</b> при нажатии <b>«+ Объект»</b> и вводе русской подписи имя Python подбирается автоматически (<code>Договор поставки</code> → <code>DogovorPostavki</code>). Кнопка <b>«Заготовки ▾»</b> создаёт типовые сущности (<i>Товары</i>, <i>Контрагенты</i>, <i>Заказ</i>, <i>Задачи</i>).</li>
+          <li><b>Контекстная панель и карточки настроек:</b> над вкладками всегда виден выбранный объект, число полей/таблиц и быстрые кнопки <b>«Предпросмотр»</b> и <b>«Форма →»</b>. На вкладке <b>«Объект»</b> параметры сгруппированы по карточкам: <i>Основные свойства</i>, <i>Автонумерация</i>, <i>Поведение, интерфейс и права</i> (со счётчиками) и <i>Поля и табличные части</i>.</li>
+          <li><b>Безопасное редактирование:</b> кнопки отмены/повтора (<code>↶</code> / <code>↷</code>) вынесены прямо на панель инструментов, поддерживаются индикатор несохранённых правок <code>*</code> в заголовке и безопасное удаление с предупреждением и очисткой зависимых ссылок.</li>
+          <li><b>Параметры полей:</b> редактор поля разбит на логические блоки (<i>Основное</i>, <i>Параметры выбранного типа</i>, <i>Поведение и хранение</i>, <i>Форма и условия видимости</i>, <i>Доступ по ролям</i>) с живым предпросмотром справа.</li>
+          <li><b>Умные ссылки (<code>Ref</code>):</b> поддерживаются <code>representation_field</code>, <code>auto_fill</code>, визуальный подбор <code>choice_filter</code> («Подобрать…»), <code>related_list</code> и настройка создания на основании (<code>create_from</code>, перенос полей и строк табличных частей).</li>
+        </ul>
+        <p>Кнопка <b>«Предпросмотр формы»</b> открывает полную карточку объекта со всеми вкладками, группами, табличными частями и выпадающими списками, заполненными из <code>initial_data</code>.</p>
+
+        <h2>3. Конструктор форм (вкладка «Форма») и настройка без кода</h2>
+        <p>На вкладке <b>«Форма»</b> в DECUI Studio можно полностью спроектировать макет карточки без написания кода и сразу увидеть живой результат:</p>
+        <ul>
+          <li><b>Понятный старт:</b> пока макет не включён, сверху отображается подсказка с кнопками быстрого создания стартового макета (<b>«Стандартный макет»</b>, <b>«В 2 колонки»</b>, <b>«Компактный»</b>).</li>
+          <li><b>Палитра и дерево макета:</b> строки (<code>FormRow</code>), колонки (<code>FormColumn</code>), сворачиваемые группы (<code>FormGroup</code>), вкладки (<code>FormTabs</code> / <code>FormTab</code>), поля с подсказками <code>placeholder</code> и условной видимостью (<code>visible_when</code>), табличные части (<code>FormTable</code>), кнопки команд (<code>FormButton</code>), заголовки (<code>FormLabel</code>) и разделители (<code>FormDivider</code>), контекстное меню дерева по ПКМ и удаление по <code>Del</code>.</li>
+          <li><b>Быстрые шаблоны и синхронизация:</b> кнопка <b>«Заполнить по шаблону»</b> создаёт стандартный, двухколоночный или компактный макет, <b>«Добавить недостающие поля»</b> достраивает новые реквизиты, а справа открывается живой предпросмотр или отдельное окно <b>«Предпросмотр в окне»</b>.</li>
+          <li><b>Обработчики <code>EntityForm</code>:</b> в подвкладке <b>«Код формы (EntityForm)»</b> задаются хуки <code>on_open</code>, <code>on_field_changed</code>, <code>on_table_changed</code>, <code>on_before_save</code> и <code>build_extra</code> (со вставкой готовых шаблонов).</li>
+          <li><b>Кнопки действий без кода:</b> в окне <b>«Кнопки действий…»</b> кнопка <b>«Создать без кода…»</b> генерирует методы для изменения полей, проведения/отмены проведения, переходов согласования и обновления дат/счётчиков.</li>
+        </ul>
+
+        <h2>4. Табличные части, расчёты и проверки без кода</h2>
+        <p>Над списком полей можно добавить одну или несколько табличных частей и указать им вкладку на форме. Кнопка <b>«Расчёты и проверки…»</b> генерирует методы <code>before_save()</code> и <code>on_validate()</code> без ручного кодирования:</p>
+        <p>Для контроля остатков сначала настройте расходное движение, затем выберите его регистр и ресурс в правиле «Контроль отрицательных остатков». При проведении строки суммируются по измерениям регистра.
+          Для расписания добавьте поле ресурса и два поля даты или времени одного типа, затем задайте их в правиле «Проверка пересечения интервалов». Соседние интервалы могут иметь общую границу.</p>
+        <table>
+          <thead>
+            <tr><th>Раздел</th><th>Правила в конструкторе</th><th>Что генерируется</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><b>Вычисления</b></td>
+              <td>Формула строки, Итог по таблице, Цена из регистра сведений, Формула шапки</td>
+              <td><code>before_save(self, db)</code> с <code>get_latest(...)</code>, пересчётом строк <code>Items</code> и итогов</td>
+            </tr>
+            <tr>
+              <td><b>Проверки</b></td>
+              <td>Таблица не пуста, Уникальность колонки в строках, Сравнение полей</td>
+              <td><code>on_validate(self)</code> с понятным русскоязычным сообщением об ошибке</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h2>5. Регистры, движения, согласование и печать</h2>
+        <ul>
+          <li><b>Вкладка «Регистры»:</b> создание регистров накопления и сведений, выбор типов измерений и ресурсов, настройка <code>representation_field</code> у измерений-ссылок, копирование и изменение порядка.</li>
+          <li><b>Вкладка «Движения»:</b> привязка проведения документа к регистрам (на весь документ или по каждой строке табличной части), приход/расход или выбор поля даты записи (<code>period_field</code>) для регистров сведений.</li>
+          <li><b>Вкладка «Согласование» и права:</b> визуальный конструктор статусов и переходов (роли, назначение исполнителя, разрешение проведения по статусам), матрица прав объекта (<b>«Настроить права по ролям»</b>) и <b>«Обзор ролей…»</b> в приложении.</li>
+          <li><b>Печатные формы и команды:</b> кнопка <b>«Настроить печатную форму»</b> выбирает реквизиты и колонки таблиц; кнопка <b>«Кнопки действий…»</b> связывает методы Python с кнопками формы и их ролями.</li>
+        </ul>
+
+        <h2>6. Отчёты, диаграммы и живой предпросмотр</h2>
+        <p>На вкладке <b>«Отчёты»</b> формируются отчёты по объектам (шапка или строки табличной части), регистрам накопления и сведений:</p>
+        <ul>
+          <li><b>Базовые настройки:</b> колонки, сортировка, отбор по ссылке, дата отчёта, общие итоги и вложенные группировки (перетаскиванием порядка).</li>
+          <li><b>Дополнительно («Период, табличная часть и формат колонок…»):</b> две вкладки — выбор табличной части, периода, <code>posted_only</code>, <code>latest_only</code> (срез последних регистра сведений), <code>from_record</code>, форматы/агрегации колонок, быстрые фильтры по тексту и выбору, параметры диаграммы (<code>BarChart</code>: ось X, ось Y, заголовок, цвет) и условное оформление строк (<code>_style</code>, <code>_color</code>, <code>_bold</code>).</li>
+          <li><b>Живой предпросмотр:</b> кнопка <b>«Предпросмотр»</b> выполняет отчёт в изолированном процессе на начальных данных или рабочей базе и сразу показывает таблицу, параметры и диаграмму.</li>
+        </ul>
+
+        <h2>7. Встроенная LSP IDE (тема и hotkeys PyCharm) и инструменты разработчика</h2>
+        <table>
+          <thead>
+            <tr><th>Инструмент / Вкладка</th><th>Возможности</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><b>Тема и Python IDE (PyCharm Dark + Pyrefly LSP)</b></td>
+              <td>Тёмная тема <b>PyCharm Dark (Darcula / New UI)</b> с переключением на светлую по <code>Ctrl+Alt+T</code>, подсветка синтаксиса, волнистые подчёркивания LSP-диагностики, hover-документация (<code>Ctrl+Q</code>), сигнатуры вызовов (<code>Ctrl+P</code>), умное автодополнение (<code>Ctrl+Space</code>), переход к определению (<code>Ctrl+B</code> / <code>F12</code>) и автозакрытие скобок.</td>
+            </tr>
+            <tr>
+              <td><b>Горячие клавиши PyCharm</b></td>
+              <td><code>Ctrl+D</code> (дублировать строку), <code>Ctrl+Y</code> (удалить строку), <code>Alt+Shift+↑/↓</code> (переместить строку), <code>Ctrl+W</code>/<code>Ctrl+Shift+W</code> (выделение), <code>Ctrl+R</code>/<code>Ctrl+H</code> (замена), <code>Ctrl+Alt+L</code> (форматирование), <code>F2</code>/<code>Shift+F2</code> (ошибки), <code>Shift+F10</code> (Запустить), <code>Ctrl+F2</code> (Стоп), <code>Ctrl+F9</code> (Проверить), <code>Ctrl+N</code> (к объекту), <code>Ctrl+Shift+A</code> (поиск действий), <code>Alt+1/2/4/6/7</code> (панели IDE).</td>
+            </tr>
+            <tr>
+              <td><b>Панель IDE (Проблемы и Символы)</b></td>
+              <td>Нижняя растягиваемая (и сворачиваемая) панель объединяет <b>«Журнал проекта»</b>, список <b>«Проблемы (LSP)»</b> и дерево <b>«Символы кода»</b> — двойной клик открывает нужный объект, вкладку и строку в редакторе.</td>
+            </tr>
+            <tr>
+              <td><b>Прямое редактирование <code>app.py</code></b></td>
+              <td>На вкладке <b>«Код проекта»</b> флажок <b>«Редактировать app.py напрямую (LSP IDE)»</b> включает редактирование всего кода проекта с LSP и кнопкой <b>«Применить код в Studio»</b> для синхронизации обратно в визуальные конструкторы.</td>
+            </tr>
+            <tr>
+              <td><b>Вкладка «Обзор»</b></td>
+              <td>Сводка проекта, дерево навигации, интерактивная <b>ER-схема связей</b> (клик переходит к объекту) с сохранением в <b>PNG</b> и кликабельная диагностика.</td>
+            </tr>
+            <tr>
+              <td><b>Начальные данные</b></td>
+              <td>Подготовка стартовых записей с разрешением ссылок; кнопка <b>«Загрузить из базы…»</b> импортирует записи и связи прямо из заполненной SQLite-базы.</td>
+            </tr>
+            <tr>
+              <td><b>Инспектор базы данных</b></td>
+              <td>Просмотр таблиц и схемы SQLite, фильтрация, экспорт таблицы в <b>CSV</b> и вкладка <b>read-only SQL-запросов</b> (<code>SELECT</code>, <code>WITH</code>, <code>PRAGMA</code>, <code>EXPLAIN</code>).</td>
+            </tr>
+            <tr>
+              <td><b>Проверка, запуск и сборка</b></td>
+              <td>Постоянная рабочая база, запуск на резервной копии, проверка миграций схемы без запуска UI, <b>«Запустить автотест проекта»</b>, экспорт <code>app.py</code> или полного проекта и сборка <code>.exe</code> через PyInstaller.</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="step-footer">
+          <button class="btn btn-secondary" onclick="goToStep(10)">⬅ Назад к полному гайду</button>
+          <button class="btn btn-success" onclick="markCompletedAndFinish()">🎉 Обучение завершено!</button>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Scripts -->
+  <script>
+    let currentStep = 1;
+    const totalSteps = 12;
+    function loadSetting(key) {
+      try { return localStorage.getItem(key); } catch { return null; }
+    }
+    function saveSetting(key, value) {
+      try { localStorage.setItem(key, value); } catch { /* Local storage may be disabled for file URLs. */ }
+    }
+    const completedSteps = new Set(JSON.parse(loadSetting('decui_completed_steps') || '[]'));
+
+    function updateProgress() {
+      const percent = Math.round((completedSteps.size / totalSteps) * 100);
+      document.getElementById('progress-percent').innerText = `${percent}%`;
+      document.getElementById('progress-fill').style.width = `${percent}%`;
+
+      document.querySelectorAll('.nav-item').forEach((item, index) => {
+        if (completedSteps.has(index)) {
+          item.classList.add('completed');
+          item.querySelector('.nav-step-badge').innerHTML = '✓';
+        } else {
+          item.classList.remove('completed');
+          item.querySelector('.nav-step-badge').innerText = index;
+        }
+      });
+      saveSetting('decui_completed_steps', JSON.stringify([...completedSteps]));
+    }
+
+    function goToStep(index, updateHash = true) {
+      currentStep = index;
+      const hash = `#step-${index}`;
+      if (updateHash && window.location.hash !== hash) history.pushState(null, "", hash);
+      document.querySelectorAll('.step-section').forEach((sec, idx) => {
+        sec.classList.toggle('active', idx === index);
+      });
+      document.querySelectorAll('.nav-item').forEach((item, idx) => {
+        item.classList.toggle('active', idx === index);
+      });
+      window.scrollTo(0, 0);
+      if (window.innerWidth <= 900) {
+        toggleSidebar(false);
+      }
+    }
+
+    function markCompletedAndNext(index) {
+      completedSteps.add(index);
+      updateProgress();
+      if (index + 1 < totalSteps) {
+        goToStep(index + 1);
+      }
+    }
+
+    function markCompletedAndFinish() {
+      completedSteps.add(11);
+      updateProgress();
+      alert('🎉 Поздравляем! Вы полностью изучили DECUI и готовы строить современные настольные учетные системы на Python!');
+    }
+
+    function filterDocs(query) {
+      const q = query.trim().toLowerCase();
+      const resultsBox = document.getElementById('search-results');
+      if (!q) {
+        resultsBox.style.display = 'none';
+        resultsBox.innerHTML = '';
+        return;
+      }
+
+      const results = [];
+      document.querySelectorAll('.step-section').forEach((sec, stepIdx) => {
+        const stepTitle = sec.querySelector('h1')?.innerText || `Раздел ${stepIdx}`;
+        sec.querySelectorAll('h2, h3, p, code').forEach(el => {
+          const text = el.innerText.trim();
+          if (text.toLowerCase().includes(q) && results.length < 10) {
+            if (!results.some(r => r.stepIdx === stepIdx && r.snippet === text)) {
+              results.push({
+                stepIdx,
+                stepTitle,
+                snippet: text.length > 70 ? text.substring(0, 70) + '...' : text
+              });
+            }
+          }
+        });
+      });
+
+      if (results.length > 0) {
+        resultsBox.style.display = 'block';
+        resultsBox.innerHTML = results.map(r => `
+          <div class="search-result-item" onclick="goToStep(${r.stepIdx}); document.getElementById('search-results').style.display='none'; document.getElementById('doc-search').value='';">
+            <div class="search-result-title">${r.stepTitle}</div>
+            <div class="search-result-snippet">${r.snippet}</div>
+          </div>
+        `).join('');
+      } else {
+        resultsBox.style.display = 'block';
+        resultsBox.innerHTML = '<div class="search-result-item" style="cursor:default; color:var(--text-muted);">Ничего не найдено</div>';
+      }
+    }
+
+    function switchTab(btn, targetId) {
+      const wrapper = btn.closest('.tabs-wrapper');
+      wrapper.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      wrapper.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+      wrapper.querySelector(`#${targetId}`).classList.add('active');
+    }
+
+    async function copyCode(btn) {
+      const code = btn.nextElementSibling.querySelector('code');
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        const label = btn.textContent;
+        btn.textContent = 'Скопировано';
+        setTimeout(() => { btn.textContent = label; }, 1800);
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        btn.textContent = 'Нажмите Ctrl+C / ⌘C';
+      }
+    }
+
+    function toggleTheme() {
+      document.body.classList.toggle('light');
+      saveSetting('decui_theme', document.body.classList.contains('light') ? 'light' : 'dark');
+    }
+
+    function toggleSidebar(forceState) {
+      const sidebar = document.getElementById('sidebar');
+      const backdrop = document.getElementById('sidebar-backdrop');
+      const next = typeof forceState === 'boolean' ? forceState : !sidebar.classList.contains('open');
+      sidebar.classList.toggle('open', next);
+      if (backdrop) backdrop.classList.toggle('open', next);
+    }
+
+    // Init theme
+    if (loadSetting('decui_theme') === 'light') {
+      document.body.classList.add('light');
+    }
+    updateProgress();
+    function openLinkedStep() {
+      const linkedStep = /^#step-(\d+)$/.exec(window.location.hash);
+      if (linkedStep && Number(linkedStep[1]) < totalSteps) goToStep(Number(linkedStep[1]), false);
+      else if (currentStep !== 1) goToStep(1, false);
+    }
+    openLinkedStep();
+    window.addEventListener('hashchange', openLinkedStep);
+  </script>
+</body>
+</html>

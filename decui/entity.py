@@ -36,6 +36,7 @@ from .workflow import Workflow
 
 if TYPE_CHECKING:
     from .forms import EntityForm, Form
+    from .movement import Movement
     from .orm import Database
     from .printing import PrintForm
 
@@ -815,7 +816,11 @@ class Document(Entity):
         movements = self.get_movements() or self.get_ledger_entries()
         mv_list = self._attach_doc_info(movements)
         if mv_list:
+            self.validate_movements(db, mv_list)
             write_movements(db, mv_list)
+
+    def validate_movements(self, db: Database, movements: list[Movement]) -> None:
+        """Validate replacement movements before writing them."""
 
     def clear_movements(self, db: Database) -> None:
         """Очистить все движения этого документа из задействованных регистров."""

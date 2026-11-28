@@ -14,6 +14,10 @@ class Command:
     func: Callable
     description: str = ""
 
+    @property
+    def is_posting(self) -> bool:
+        return self.name in ("Провести", "Submit", "Post") or self.func.__name__ in ("post", "submit")
+
     def execute(self, instance: Any, *args: Any, **kwargs: Any) -> Any:
         return self.func(instance, *args, **kwargs)
 
