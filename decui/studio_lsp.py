@@ -182,13 +182,13 @@ class PyreflyLspClient(QObject):
         self._stopping = True
         self._ready = False
         proc = self._proc
-        self._proc = None
         if proc is None:
             return
         try:
             if proc.poll() is None:
                 self._send_raw({"jsonrpc": "2.0", "id": self._alloc_id(), "method": "shutdown", "params": None})
                 self._send_raw({"jsonrpc": "2.0", "method": "exit"})
+                self._proc = None
                 try:
                     proc.wait(timeout=0.8)
                 except subprocess.TimeoutExpired:
@@ -197,12 +197,16 @@ class PyreflyLspClient(QObject):
                         proc.wait(timeout=0.5)
                     except subprocess.TimeoutExpired:
                         proc.kill()
+            else:
+                self._proc = None
         except OSError:
+            self._proc = None
             try:
                 proc.kill()
             except OSError:
                 pass
         finally:
+            self._proc = None
             for stream in (proc.stdin, proc.stdout):
                 if stream is not None:
                     try:
@@ -321,10 +325,15 @@ class PyreflyLspClient(QObject):
                 if not raw_len:
                     continue
                 length = int(raw_len)
-                data = stdout.read(length)
-                if len(data) < length:
-                    return
-                msg = json.loads(data.decode("utf-8", errors="replace"))
+                if length < 0:
+                    continue
+                chunks = bytearray()
+                while len(chunks) < length:
+                    part = stdout.read(length - len(chunks))
+                    if not part:
+                        return
+                    chunks.extend(part)
+                msg = json.loads(chunks.decode("utf-8", errors="replace"))
             except (OSError, ValueError):
                 return
             self._handle_message(msg)

@@ -1697,6 +1697,21 @@ class StudioWindow(QMainWindow):
                 chosen.append(item.data(Qt.ItemDataRole.UserRole))
                 dialog.accept()
 
+        def move_selection(delta: int) -> None:
+            count = listing.count()
+            if count <= 0:
+                return
+            listing.setCurrentRow((listing.currentRow() + delta) % count)
+
+        down_sc = QShortcut(QKeySequence(Qt.Key.Key_Down), search)
+        down_sc.setContext(Qt.ShortcutContext.WidgetShortcut)
+        down_sc.activated.connect(lambda: move_selection(1))
+        up_sc = QShortcut(QKeySequence(Qt.Key.Key_Up), search)
+        up_sc.setContext(Qt.ShortcutContext.WidgetShortcut)
+        up_sc.activated.connect(lambda: move_selection(-1))
+        enter_sc = QShortcut(QKeySequence(Qt.Key.Key_Return), listing)
+        enter_sc.setContext(Qt.ShortcutContext.WidgetShortcut)
+        enter_sc.activated.connect(accept_selected)
         search.textChanged.connect(refresh)
         search.returnPressed.connect(accept_selected)
         listing.itemDoubleClicked.connect(lambda _it: accept_selected())
@@ -1704,6 +1719,19 @@ class StudioWindow(QMainWindow):
         dialog.exec()
         dialog.deleteLater()
         return chosen[0] if chosen else None
+
+    def _active_code_editor(self) -> PythonEditor | None:
+        focused = QApplication.focusWidget()
+        if isinstance(focused, PythonEditor):
+            return focused
+        current_tab = self.tabs.currentWidget()
+        if current_tab is self.source:
+            return self.source
+        if current_tab is self.form_designer:
+            return self.form_designer.form_code_editor
+        if self.tabs.currentIndex() == 1:
+            return self.logic
+        return self.code
 
     def _quick_navigate_dialog(self) -> None:
         """Jump quickly to any entity, report, register, or editor tab (PyCharm Ctrl+N)."""
@@ -1742,19 +1770,30 @@ class StudioWindow(QMainWindow):
 
     def _find_action_dialog(self) -> None:
         """Search and invoke Studio IDE actions & PyCharm shortcuts (Ctrl+Shift+A)."""
+        editor = self._active_code_editor()
+
+        def _run_on_editor(action) -> None:
+            if editor is None:
+                return
+            editor.setFocus()
+            action(editor)
+
         extra_actions = [
             ("Новый проект", "Ctrl+Shift+N", self.new_project),
             ("Экспорт Python", "", self.export),
             ("Инспектор базы данных", "", self.inspect_database),
             ("Режим прямого редактирования app.py", "", lambda: (self.tabs.setCurrentWidget(self.source), self.source_edit_check.toggle())),
             ("К строке ошибки", "", self._go_to_error),
-            ("Дублировать строку (редактор)", "Ctrl+D", lambda: None),
-            ("Удалить строку (редактор)", "Ctrl+Y", lambda: None),
-            ("Переместить строку вверх/вниз (редактор)", "Alt+Shift+Up/Down", lambda: None),
-            ("Перейти к определению (редактор)", "Ctrl+B / F12", lambda: None),
-            ("Документация / подсказка параметров (редактор)", "Ctrl+Q / Ctrl+P", lambda: None),
-            ("Форматировать код (редактор)", "Ctrl+Alt+L", lambda: None),
-            ("Следующая / предыдущая ошибка (редактор)", "F2 / Shift+F2", lambda: None),
+            ("Дублировать строку (редактор)", "Ctrl+D", lambda: _run_on_editor(lambda ed: ed.duplicate_line())),
+            ("Удалить строку (редактор)", "Ctrl+Y", lambda: _run_on_editor(lambda ed: ed.delete_line())),
+            ("Переместить строку вверх (редактор)", "Alt+Shift+Up", lambda: _run_on_editor(lambda ed: ed.move_line(-1))),
+            ("Переместить строку вниз (редактор)", "Alt+Shift+Down", lambda: _run_on_editor(lambda ed: ed.move_line(1))),
+            ("Перейти к определению (редактор)", "Ctrl+B / F12", lambda: _run_on_editor(lambda ed: ed.go_to_definition())),
+            ("Быстрая документация (редактор)", "Ctrl+Q", lambda: _run_on_editor(lambda ed: ed.trigger_quick_doc())),
+            ("Подсказка параметров (редактор)", "Ctrl+P", lambda: _run_on_editor(lambda ed: ed.trigger_signature_help())),
+            ("Форматировать код (редактор)", "Ctrl+Alt+L", lambda: _run_on_editor(lambda ed: ed.reformat_code())),
+            ("Следующая ошибка (редактор)", "F2", lambda: _run_on_editor(lambda ed: ed.jump_to_diagnostic(forward=True))),
+            ("Предыдущая ошибка (редактор)", "Shift+F2", lambda: _run_on_editor(lambda ed: ed.jump_to_diagnostic(forward=False))),
         ]
         entries: list[tuple[str, object]] = []
         seen: set[str] = set()
@@ -2263,6 +2302,8 @@ class StudioWindow(QMainWindow):
                     self.source_edit_check.setChecked(False)
                 self.source.setReadOnly(True)
                 self.source_apply_btn.setEnabled(False)
+            if hasattr(self, "_source_mode_hint"):
+                self._source_mode_hint.setText("Только чтение — обновляется автоматически из конструкторов")
             self._dirty = repr(self.project) != self.saved
         finally:
             self._loading = False
@@ -2346,7 +2387,9 @@ class StudioWindow(QMainWindow):
         if self.current is not None:
             previous = self.current.name
             name = self.name.text()
+            renamed = False
             if previous and name and previous != name and name not in {entity.name for entity in self.project.entities}:
+                renamed = True
                 if previous in self.project.table_part_renames:
                     self.project.table_part_renames[name] = self.project.table_part_renames.pop(previous)
                 for key in list(self.project.column_renames):
@@ -2384,6 +2427,10 @@ class StudioWindow(QMainWindow):
             self.current.numbering_prefix = self.prefix.text()
             self.current.numbering_field = self.number_field.text()
             self.current.numbering_pattern = self.numbering_pattern.currentText().strip()
+            if renamed:
+                self._refresh_app_pickers()
+                self._show_reports()
+                self._show_registers()
 
     def _select(self, row: int) -> None:
         self._store()
@@ -2525,6 +2572,7 @@ class StudioWindow(QMainWindow):
         if self.project.start_target == removed.name:
             self.project.start_target = ""
         self._show_reports()
+        self._show_registers()
         self._show_seeds()
         self._refresh_reminders_label()
         self._refresh_app_pickers()
@@ -3169,15 +3217,11 @@ class StudioWindow(QMainWindow):
                 visibility_value.addItem("Да", True)
                 visibility_value.addItem("Нет", False)
             elif controller is not None:
-                for option in controller.choices.split(","):
-                    raw_opt = option.strip()
-                    if not raw_opt:
-                        continue
-                    code_opt, sep, lbl_opt = raw_opt.partition(": ")
-                    if sep and code_opt.strip():
-                        visibility_value.addItem(f"{lbl_opt.strip()} ({code_opt.strip()})", code_opt.strip())
+                for code_opt, lbl_opt in parse_choice_options(controller.choices):
+                    if lbl_opt and lbl_opt != code_opt:
+                        visibility_value.addItem(f"{lbl_opt} ({code_opt})", code_opt)
                     else:
-                        visibility_value.addItem(raw_opt, raw_opt)
+                        visibility_value.addItem(code_opt, code_opt)
             configurable = controller is not None and not required.isChecked()
             visibility_value.setEnabled(configurable)
             required_when_visible.setEnabled(configurable)
@@ -3355,7 +3399,7 @@ class StudioWindow(QMainWindow):
                 if preview_page is not None:
                     preview_form_layout.tabs.setCurrentWidget(preview_page)
 
-            for edit in (name, label, choices, form_tab, form_group, min_value, max_value):
+            for edit in (name, label, choices, form_tab, form_group, min_value, max_value, placeholder, default):
                 edit.textChanged.connect(refresh_preview)
             for checkbox in (required, multiline, read_only, multi_choice):
                 checkbox.toggled.connect(refresh_preview)
@@ -3382,6 +3426,8 @@ class StudioWindow(QMainWindow):
                 self.number_field.setText(self.current.numbering_field)
                 self._show_seeds()
                 self._show_movements()
+                self._refresh_rules_label()
+                self._refresh_report_details()
             self._show_fields()
             self._sync_editor_completions()
             self._refresh_entity_action_labels()
@@ -3979,6 +4025,7 @@ class StudioWindow(QMainWindow):
                         for validation in entity.validations:
                             if validation.kind == "balance" and validation.register == config.name:
                                 validation.register = saved_register.name
+                    self._show_reports()
                 self._show_movements()
             self._show_registers()
             self._refresh_app_pickers()
@@ -4255,7 +4302,11 @@ class StudioWindow(QMainWindow):
             val_edit.setPlaceholderText("Значение (текст, число или True/False)")
             wf_state = QComboBox()
             if entity.workflow is not None:
-                states = [entity.workflow.initial, *(t.target for t in entity.workflow.transitions if t.target)]
+                states = [
+                    entity.workflow.initial,
+                    *entity.workflow.states,
+                    *(t.target for t in entity.workflow.transitions if t.target),
+                ]
                 wf_state.addItems(list(dict.fromkeys(s for s in states if s)))
 
             def _refresh_builder_rows() -> None:
@@ -4393,9 +4444,10 @@ class StudioWindow(QMainWindow):
         buttons.rejected.connect(dialog.reject)
 
         first_body_line: int | None = None
+        code_updated = False
 
         def save() -> None:
-            nonlocal first_body_line
+            nonlocal first_body_line, code_updated
             configured: dict[str, str] = {}
             restrictions: dict[str, list[str]] = {}
             for row in range(table.rowCount()):
@@ -4425,6 +4477,7 @@ class StudioWindow(QMainWindow):
                 if name not in visual_bodies and first_body_line is None:
                     first_body_line = prefix.count("\n") + 1
                 entity.code = prefix + f"def {name}(self) -> None:\n{body}\n"
+                code_updated = True
             self._sync_editor_completions()
             self._refresh_entity_action_labels()
             self._mark_dirty()
@@ -4433,8 +4486,9 @@ class StudioWindow(QMainWindow):
         buttons.accepted.connect(save)
         dialog.exec()
         dialog.deleteLater()
-        if first_body_line is not None:
+        if code_updated:
             self.code.setPlainText(entity.code)
+        if first_body_line is not None:
             cursor = QTextCursor(self.code.document().findBlockByNumber(first_body_line))
             cursor.movePosition(QTextCursor.MoveOperation.Right, n=4)
             cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
@@ -5037,8 +5091,15 @@ class StudioWindow(QMainWindow):
             if field.kind == "Choice" and not field.multi:
                 box = QComboBox()
                 box.setEditable(True)
-                box.addItems(["", *(v.strip() for v in field.choices.split(",") if v.strip())])
-                box.setCurrentText(value)
+                box.addItem("", "")
+                for opt_code, opt_label in parse_choice_options(field.choices):
+                    display = f"{opt_label} ({opt_code})" if opt_label and opt_label != opt_code else opt_code
+                    box.addItem(display, opt_code)
+                idx = box.findData(value)
+                if idx >= 0:
+                    box.setCurrentIndex(idx)
+                else:
+                    box.setCurrentText(value)
                 return box
             if field.kind == "Ref":
                 box = QComboBox()
@@ -5123,6 +5184,11 @@ class StudioWindow(QMainWindow):
                 if not widget.isEditable():
                     data = widget.currentData()
                     return str(data) if data not in (None, "") else ""
+                idx = widget.currentIndex()
+                if idx >= 0 and widget.currentText() == widget.itemText(idx):
+                    data = widget.itemData(idx)
+                    if data is not None:
+                        return str(data)
                 return widget.currentText().strip()
             item = table.item(r_idx, c_idx)
             return item.text() if item is not None else ""
@@ -5145,9 +5211,30 @@ class StudioWindow(QMainWindow):
                 name, entity.name, values, parts,
                 post=entity.kind == "Документ" and post_check.isChecked(),
             )
+            old_key = record.key if row >= 0 else ""
+            old_entity = record.entity if row >= 0 else ""
             self._push_undo()
             if row >= 0:
                 self.project.initial_data[row] = edited
+                if old_key and old_key != name and old_entity == entity.name:
+                    entities_by_name = {ent.name: ent for ent in self.project.entities}
+                    for other_seed in self.project.initial_data:
+                        if other_seed is edited:
+                            continue
+                        other_ent = entities_by_name.get(other_seed.entity)
+                        if other_ent is None:
+                            continue
+                        for f in other_ent.fields:
+                            if f.kind == "Ref" and f.target == entity.name and other_seed.values.get(f.name) == old_key:
+                                other_seed.values[f.name] = name
+                        for part in other_ent.table_parts:
+                            ref_cols = [f.name for f in part.fields if f.kind == "Ref" and f.target == entity.name]
+                            if not ref_cols:
+                                continue
+                            for row_vals in other_seed.tables.get(part.name, []):
+                                for col in ref_cols:
+                                    if row_vals.get(col) == old_key:
+                                        row_vals[col] = name
             else:
                 self.project.initial_data.append(edited)
             self._show_seeds()
@@ -5166,6 +5253,24 @@ class StudioWindow(QMainWindow):
         dialog.deleteLater()
 
     def _jump_to_diagnostic(self, entity_name: str, tab_name: str) -> None:
+        if tab_name == "Отчёты" and entity_name:
+            rep_idx = next((i for i, r in enumerate(self.project.reports) if r.name == entity_name), -1)
+            if rep_idx >= 0:
+                for i in range(self.tabs.count()):
+                    if self.tabs.tabText(i) == "Отчёты":
+                        self.tabs.setCurrentIndex(i)
+                        break
+                self.report_list.setCurrentRow(rep_idx)
+                return
+        if tab_name == "Регистры" and entity_name:
+            reg_idx = next((i for i, r in enumerate(self.project.registers) if r.name == entity_name), -1)
+            if reg_idx >= 0:
+                for i in range(self.tabs.count()):
+                    if self.tabs.tabText(i) == "Регистры":
+                        self.tabs.setCurrentIndex(i)
+                        break
+                self.register_list.setCurrentRow(reg_idx)
+                return
         if entity_name:
             index = next((i for i, e in enumerate(self.project.entities) if e.name == entity_name), -1)
             if index >= 0:
@@ -5414,6 +5519,7 @@ class StudioWindow(QMainWindow):
         self.project = imported
         self._load_project(clear_history=False, preferred_entity=preferred)
         self.tabs.setCurrentWidget(self.source)
+        self._reset_source_from_project()
         self.console.appendPlainText(
             f"Код app.py синхронизирован со Studio (объектов: {len(imported.entities)}, отчётов: {len(imported.reports)})."
         )
@@ -5982,7 +6088,9 @@ class StudioWindow(QMainWindow):
             editor = self.imports if location.filename == "Код перед объектами" else self.logic
         else:
             self.tabs.setCurrentWidget(self.source)
-            self.source.setPlainText(location.source)
+            if not (self._source_edit_mode and self._source_dirty):
+                with QSignalBlocker(self.source):
+                    self.source.setPlainText(location.source)
             editor = self.source
         line = max(0, (location.lineno or 1) - 1)
         editor.set_error_line(line + 1)

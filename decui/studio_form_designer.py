@@ -132,20 +132,37 @@ def _make_preview_field(item: StudioField) -> Field:
     return constructors[item.kind](item.label, read_only=item.read_only)
 
 
+def _seed_items_for_field(field_def: StudioField, project: StudioProject) -> list[tuple[str, str]]:
+    ent = next((e for e in project.entities if e.name == field_def.target), None)
+    rep_name = field_def.representation_field.strip()
+    if not rep_name and ent is not None and any(f.name == "name" for f in ent.fields):
+        rep_name = "name"
+    items: list[tuple[str, str]] = []
+    for seed in project.initial_data:
+        if seed.entity != field_def.target:
+            continue
+        display = (seed.values.get(rep_name) if rep_name else None) or next(iter(seed.values.values()), seed.key)
+        items.append((seed.key, f"{display} ({seed.key})"))
+    return items
+
+
+def _populate_seed_combo_pairs(pairs: list[tuple[StudioField, QWidget]], project: StudioProject | None) -> None:
+    if project is None or not project.initial_data:
+        return
+    for field_def, control in pairs:
+        if field_def.kind == "Ref" and isinstance(control, QComboBox):
+            for key, label in _seed_items_for_field(field_def, project):
+                control.addItem(label, key)
+
+
 def _populate_seed_combos(panel: QWidget, fields_in_order: list[StudioField], project: StudioProject | None) -> None:
     if project is None or not project.initial_data:
         return
     combos = panel.findChildren(QComboBox)
-    seeds_by_entity: dict[str, list[tuple[str, str]]] = {}
-    for seed in project.initial_data:
-        ent = next((e for e in project.entities if e.name == seed.entity), None)
-        rep_name = "name" if ent and any(f.name == "name" for f in ent.fields) else ""
-        display = seed.values.get(rep_name) or next(iter(seed.values.values()), seed.key)
-        seeds_by_entity.setdefault(seed.entity, []).append((seed.key, f"{display} ({seed.key})"))
     ref_fields = [f for f in fields_in_order if f.kind == "Ref"]
     ref_combos = [c for c in combos if c.count() <= 1 and c.itemData(0) is None]
     for field_def, combo in zip(ref_fields, ref_combos):
-        for key, label in seeds_by_entity.get(field_def.target, []):
+        for key, label in _seed_items_for_field(field_def, project):
             combo.addItem(label, key)
 
 
@@ -316,7 +333,7 @@ def render_studio_form_preview(entity: StudioEntity, project: StudioProject | No
                 parent_layout.addWidget(line)
 
         render_vertical(cfg.items, body_layout)
-        _populate_seed_combos(body, placed_ref_order, project)
+        _populate_seed_combo_pairs([(fdef, ctrl) for fdef, _desc, ctrl, _rc, _fl in rendered_fields.values()], project)
 
         node_vis = {
             n.target: (n.visibility_field, n.visibility_value)
@@ -370,7 +387,31 @@ def render_studio_form_preview(entity: StudioEntity, project: StudioProject | No
             rows[item.name] = (item, desc, control, sec)
         fl.finish()
         body_layout.addWidget(panel)
-        _populate_seed_combos(panel, all_fields, project)
+        _populate_seed_combo_pairs([(fdef, ctrl) for fdef, _desc, ctrl, _sec in rows.values()], project)
+
+        def update_auto_vis() -> None:
+            sections: set[tuple[str, str]] = set()
+            for item, _desc, ctrl, sec in rows.values():
+                source = rows.get(item.visibility_field)
+                visible = not item.visibility_field or (
+                    source is not None and get_editor_value(source[2], source[1]) == item.visibility_value
+                )
+                sec.setRowVisible(ctrl, visible)
+                if visible:
+                    sections.add((item.form_tab.strip(), item.form_group.strip()))
+            fl.set_visible_sections(sections)
+
+        for src_name in {item.visibility_field for item in all_fields if item.visibility_field}:
+            source = rows.get(src_name)
+            if source is None:
+                continue
+            ctrl = source[2]
+            if isinstance(ctrl, QCheckBox):
+                ctrl.toggled.connect(update_auto_vis)
+            elif isinstance(ctrl, QComboBox):
+                ctrl.currentIndexChanged.connect(update_auto_vis)
+        update_auto_vis()
+
         for part in entity.table_parts:
             tb = make_table_box(part.name)
             if part.form_tab.strip():
@@ -1070,11 +1111,9 @@ class FormDesignerWidget(QWidget):
                     vis_val.addItem("Да", True)
                     vis_val.addItem("Нет", False)
                 elif ctrl is not None:
-                    for opt in ctrl.choices.split(","):
-                        entry = opt.strip()
-                        if entry:
-                            code = entry.partition(": ")[0].strip() if ": " in entry else entry
-                            vis_val.addItem(entry, code)
+                    for code, lbl in parse_choice_options(ctrl.choices):
+                        text = f"{lbl} ({code})" if lbl != code else code
+                        vis_val.addItem(text, code)
                 vis_val.setEnabled(ctrl is not None)
 
             vis_field.setCurrentIndex(max(0, vis_field.findData(node.visibility_field)))

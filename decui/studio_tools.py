@@ -317,18 +317,19 @@ class FormPreviewDialog(QDialog):
     def _populate_seed_refs(panel: QWidget, fields: list[StudioField], project: StudioProject) -> None:
         """Populate Ref combo boxes in FormPreviewDialog using initial_data records."""
         combos = panel.findChildren(QComboBox)
-        seeds_by_entity: dict[str, list[tuple[str, str]]] = {}
-        for seed in project.initial_data:
-            ent = next((e for e in project.entities if e.name == seed.entity), None)
-            rep_name = "name" if ent and any(f.name == "name" for f in ent.fields) else ""
-            display = seed.values.get(rep_name) or next(iter(seed.values.values()), seed.key)
-            seeds_by_entity.setdefault(seed.entity, []).append((seed.key, f"{display} ({seed.key})"))
         ref_fields = [f for f in fields if f.kind == "Ref"]
         # Match combos that currently only contain the empty placeholder item
         ref_combos = [c for c in combos if c.count() <= 1 and c.itemData(0) is None]
         for field_def, combo in zip(ref_fields, ref_combos):
-            for key, label in seeds_by_entity.get(field_def.target, []):
-                combo.addItem(label, key)
+            ent = next((e for e in project.entities if e.name == field_def.target), None)
+            rep_name = field_def.representation_field.strip()
+            if not rep_name and ent is not None and any(f.name == "name" for f in ent.fields):
+                rep_name = "name"
+            for seed in project.initial_data:
+                if seed.entity != field_def.target:
+                    continue
+                display = (seed.values.get(rep_name) if rep_name else None) or next(iter(seed.values.values()), seed.key)
+                combo.addItem(f"{display} ({seed.key})", seed.key)
 
 
 class ReportAdvancedDialog(QDialog):
@@ -530,6 +531,50 @@ class ReportAdvancedDialog(QDialog):
         else:
             self.style_table.hide()
             extras_layout.addStretch()
+
+        if entity is not None:
+            def _refresh_for_table_part() -> None:
+                part_name = self.table_part.currentData() or ""
+                cur_choice = self.choice_filter_field.currentData() or ""
+                cur_text = self.text_filter_field.currentData() or ""
+                cur_ch_lbl = self.chart_label.currentData() or ""
+                cur_ch_val = self.chart_value.currentData() or ""
+                part_fields, _ = entity_report_fields(entity, part_name)
+                self.choice_filter_field.clear()
+                self.choice_filter_field.addItem("Не фильтровать", "")
+                self.text_filter_field.clear()
+                self.text_filter_field.addItem("Не искать по строке", "")
+                for fname, fdef in part_fields.items():
+                    if fdef.kind == "Boolean" or (fdef.kind == "Choice" and not fdef.multi):
+                        self.choice_filter_field.addItem(f"{fdef.label} ({fname})", fname)
+                    if fdef.kind == "String":
+                        self.text_filter_field.addItem(f"{fdef.label} ({fname})", fname)
+                self.choice_filter_field.setCurrentIndex(max(0, self.choice_filter_field.findData(cur_choice)))
+                self.text_filter_field.setCurrentIndex(max(0, self.text_filter_field.findData(cur_text)))
+
+                self.chart_label.clear()
+                self.chart_value.clear()
+                self.chart_label.addItem("Отключить диаграмму", "")
+                self.chart_value.addItem("Отключить диаграмму", "")
+                for fname, fdef in part_fields.items():
+                    self.chart_label.addItem(f"{fdef.label} ({fname})", fname)
+                    if fdef.kind in ("Integer", "Decimal"):
+                        self.chart_value.addItem(f"{fdef.label} ({fname})", fname)
+                self.chart_label.setCurrentIndex(max(0, self.chart_label.findData(cur_ch_lbl)))
+                self.chart_value.setCurrentIndex(max(0, self.chart_value.findData(cur_ch_val)))
+
+                self._style_fields = list(part_fields.keys())
+                self._style_labels = {k: v.label for k, v in part_fields.items()}
+                for r in range(self.style_table.rowCount()):
+                    f_box = self.style_table.cellWidget(r, 0)
+                    if isinstance(f_box, QComboBox):
+                        prev_f = f_box.currentData() or ""
+                        f_box.clear()
+                        for fname in self._style_fields:
+                            f_box.addItem(f"{self._style_labels.get(fname, fname)} ({fname})", fname)
+                        f_box.setCurrentIndex(max(0, f_box.findData(prev_f)))
+
+            self.table_part.currentIndexChanged.connect(_refresh_for_table_part)
 
         tabs.addTab(extras_page, "Фильтры, диаграмма и стили")
 
@@ -1038,9 +1083,10 @@ class ProjectDiagramWidget(QWidget):
         super().__init__()
         self._on_navigate = on_navigate
         self._theme = "dark"
-        self._boxes: list[tuple[QRectF, str, str, str, str, list[str]]] = []
+        self._boxes: list[tuple[QRectF, str, str, str, str, str, list[str]]] = []
         self._edges: list[tuple[str, str, str, QColor, Qt.PenStyle]] = []
         self._card_rects: dict[str, QRectF] = {}
+        self.setMouseTracking(True)
         self.setMinimumSize(780, 460)
 
     def set_theme(self, theme: str) -> None:
@@ -1083,7 +1129,7 @@ class ProjectDiagramWidget(QWidget):
             for key, title, subtitle, color, tab_name, lines in cards:
                 h = 54 + max(1, len(lines)) * 18 + 10
                 rect = QRectF(x, y, col_w, h)
-                self._boxes.append((rect, key, title, subtitle, color, lines))
+                self._boxes.append((rect, key, title, subtitle, color, tab_name, lines))
                 self._card_rects[key] = rect
                 y += h + row_gap
             max_h = max(max_h, int(y + 20))
@@ -1109,12 +1155,17 @@ class ProjectDiagramWidget(QWidget):
                 self._edges.append((rep.entity, rep.name, "", QColor("#2ea043"), Qt.PenStyle.DotLine))
         self.update()
 
+    def mouseMoveEvent(self, event) -> None:
+        pos = event.position()
+        hovered = any(rect.contains(pos) for rect, *_rest in self._boxes)
+        self.setCursor(Qt.CursorShape.PointingHandCursor if hovered else Qt.CursorShape.ArrowCursor)
+        super().mouseMoveEvent(event)
+
     def mousePressEvent(self, event) -> None:
         pos = event.position()
-        for rect, key, _title, _sub, _color, tab_name in self._boxes:
+        for rect, key, _title, _sub, _color, tab_name, _lines in self._boxes:
             if rect.contains(pos):
-                entity_name = key if tab_name == "Объект" else ""
-                self._on_navigate(entity_name, tab_name)
+                self._on_navigate(key, tab_name)
                 return
         super().mousePressEvent(event)
 
@@ -1193,7 +1244,7 @@ class ProjectDiagramWidget(QWidget):
         sub_font = QFont("", 8)
         body_font = QFont("", 9)
         fm = QFontMetrics(body_font)
-        for rect, key, title, subtitle, color, lines in self._boxes:
+        for rect, key, title, subtitle, color, _tab_name, lines in self._boxes:
             painter.setPen(QPen(card_border, 1.2))
             painter.setBrush(card_bg)
             painter.drawRoundedRect(rect, 8, 8)
@@ -1759,7 +1810,7 @@ class CalculationsValidationsDialog(QDialog):
                 key.setCurrentIndex(max(0, key.findData(previous)))
 
             first.currentIndexChanged.connect(load_ends)
-            second.activated.connect(load_keys)
+            second.currentIndexChanged.connect(load_keys)
             form.addRow("Ключ (ресурс)", key)
             form.addRow("Начало", first)
             form.addRow("Окончание", second)
@@ -1774,7 +1825,9 @@ class CalculationsValidationsDialog(QDialog):
         form.addRow(buttons)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
-        if not dialog.exec():
+        accepted = bool(dialog.exec())
+        dialog.deleteLater()
+        if not accepted:
             return None
         if kind == "balance":
             rule.register, rule.resource = first.currentData(), second.currentData()
@@ -1939,17 +1992,24 @@ class ReportPreviewDialog(QDialog):
                     if text:
                         text = f"{c.prefix}{text}{c.suffix}"
                 item = QTableWidgetItem(text)
-                if row.get("_style") == "group":
+                style = str(row.get("_style", "")).lower()
+                if style == "group":
                     item.setBackground(QColor("#e3ecfa"))
+                    item.setForeground(QColor("#163761"))
                     font = item.font()
                     font.setBold(True)
                     item.setFont(font)
-                elif row.get("_style") == "completed":
+                elif style in ("completed", "done"):
                     font = item.font()
                     font.setStrikeOut(True)
                     item.setFont(font)
                     item.setForeground(QColor("#808080"))
-                elif row.get("_bold"):
+                elif style in ("current", "active"):
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                    item.setForeground(QColor("#0d6efd"))
+                if row.get("_bold"):
                     font = item.font()
                     font.setBold(True)
                     item.setFont(font)

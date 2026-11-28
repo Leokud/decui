@@ -773,7 +773,13 @@ def form_source(
                 if ctrl.kind == "Boolean":
                     valid = isinstance(node.visibility_value, bool)
                 else:
-                    valid = ctrl.kind == "Choice" and not ctrl.multi
+                    choice_codes = [code for code, _ in parse_choice_options(ctrl.choices)]
+                    valid = (
+                        ctrl.kind == "Choice"
+                        and not ctrl.multi
+                        and isinstance(node.visibility_value, str)
+                        and node.visibility_value in choice_codes
+                    )
                 if not valid:
                     raise ValueError(f"{entity.label}: недопустимое условие видимости на форме для «{node.target}».")
                 args.append(f"visible_when=({node.visibility_field!r}, {node.visibility_value!r})")
@@ -2234,26 +2240,32 @@ class StudioProject:
                         reminder.title_field = new
             for report in self.reports:
                 if report.source_kind == "entity" and report.entity == entity.name:
-                    report.columns = [new if name == old else name for name in report.columns]
-                    report.group_by = [new if name == old else name for name in report.group_by]
-                    if report.ref_filter == old:
-                        report.ref_filter = new
+                    tp_field_names: set[str] = set()
+                    if report.table_part:
+                        tp_obj = next((p for p in entity.table_parts if p.name == report.table_part), None)
+                        if tp_obj is not None:
+                            tp_field_names = {f.name for f in tp_obj.fields}
                     if report.date_filter == old:
                         report.date_filter = new
-                    if report.order_by.removeprefix("-") == old:
-                        report.order_by = ("-" if report.order_by.startswith("-") else "") + new
-                    if report.choice_filter_field == old:
-                        report.choice_filter_field = new
-                    if report.text_filter_field == old:
-                        report.text_filter_field = new
-                    if report.chart_label == old:
-                        report.chart_label = new
-                    if report.chart_value == old:
-                        report.chart_value = new
-                    for style_rule in report.row_styles:
-                        if style_rule.get("field") == old:
-                            style_rule["field"] = new
-                    _rename_key(report.column_options, old, new)
+                    if old not in tp_field_names:
+                        report.columns = [new if name == old else name for name in report.columns]
+                        report.group_by = [new if name == old else name for name in report.group_by]
+                        if report.ref_filter == old:
+                            report.ref_filter = new
+                        if report.order_by.removeprefix("-") == old:
+                            report.order_by = ("-" if report.order_by.startswith("-") else "") + new
+                        if report.choice_filter_field == old:
+                            report.choice_filter_field = new
+                        if report.text_filter_field == old:
+                            report.text_filter_field = new
+                        if report.chart_label == old:
+                            report.chart_label = new
+                        if report.chart_value == old:
+                            report.chart_value = new
+                        for style_rule in report.row_styles:
+                            if style_rule.get("field") == old:
+                                style_rule["field"] = new
+                        _rename_key(report.column_options, old, new)
         else:
             part_obj = next((item for item in entity.table_parts if item.name == part), None)
             if part_obj is not None:
@@ -2310,10 +2322,24 @@ class StudioProject:
                         val.target = new
                     if val.other == old:
                         val.other = new
+                    elif val.kind == "compare" and "." in val.other:
+                        ref_f, remote_f = val.other.split(".", 1)
+                        if ref_f == old:
+                            val.other = f"{new}.{remote_f}"
                 if val.kind == "overlap" and val.column == old:
                     val.column = new
             elif val.kind == "unique_rows" and val.target == part and val.column == old:
                 val.column = new
+        if not part:
+            for other_ent in self.entities:
+                ref_names = {f.name for f in other_ent.fields if f.kind == "Ref" and f.target == entity.name}
+                if not ref_names:
+                    continue
+                for val in other_ent.validations:
+                    if val.kind == "compare" and "." in val.other:
+                        ref_f, remote_f = val.other.split(".", 1)
+                        if ref_f in ref_names and remote_f == old:
+                            val.other = f"{ref_f}.{new}"
         if not part and entity.form is not None:
             _rename_form_field(entity.form.items, old, new)
         for reg in self.registers:
@@ -2333,6 +2359,8 @@ class StudioProject:
                 _rename_key(seed.values, old, new)
         prefix = "row:" if part else "header:"
         for rule in entity.movements:
+            if not part and rule.period_field == old:
+                rule.period_field = new
             if not part or rule.table_part == part:
                 for member, source in rule.mapping.items():
                     if source == prefix + old:
@@ -2994,12 +3022,22 @@ class StudioProject:
                     lines.extend(entity.print_form.source(entity))
                 except ValueError:
                     pass
-            if entity.form is not None and entity.form.enabled and not entity.form_code:
+            if entity.form is not None and entity.form.enabled and not entity.form_code.strip():
                 try:
                     lines.extend(form_source(entity, imports, indent="    ", attr_name="__form__"))
                 except ValueError:
                     pass
-            if entity.table_parts:
+            has_custom_init = False
+            if entity.code.strip():
+                try:
+                    code_tree = parse_studio_code(entity.code, "Код объекта", entity_name=entity.name)
+                    has_custom_init = any(
+                        isinstance(node, ast.FunctionDef) and node.name == "__init__"
+                        for node in code_tree.body
+                    )
+                except SyntaxError:
+                    has_custom_init = False
+            if entity.table_parts and not has_custom_init:
                 lines.extend(("", "    def __init__(self, **values: Any) -> None:", "        super().__init__(**values)"))
             if entity.movements:
                 try:
@@ -3026,7 +3064,7 @@ class StudioProject:
                     lines.append(f"    {cmd_name} = command({cmd_lbl!r})({cmd_name})")
             entity_blocks.append(("\n".join(lines), local_spans))
 
-            if entity.form_code or (entity.form is not None and entity.form.enabled and entity.form_code != ""):
+            if entity.form_code.strip():
                 f_lines_hdr = [f"@form_for({entity.name})", f"class {entity.name}Form(EntityForm):"]
                 if entity.form is not None and entity.form.enabled:
                     try:

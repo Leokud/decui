@@ -184,6 +184,16 @@ def studio_icon(name: str, *, theme: str = "dark", tone: str = "normal", size: i
     elif name == "add":
         p.drawLine(QPointF(8, 3.5), QPointF(8, 12.5))
         p.drawLine(QPointF(3.5, 8), QPointF(12.5, 8))
+    elif name == "edit":
+        pen_path = QPainterPath()
+        pen_path.moveTo(3.2, 12.8)
+        pen_path.lineTo(4.2, 9.4)
+        pen_path.lineTo(10.6, 3.0)
+        pen_path.lineTo(13.0, 5.4)
+        pen_path.lineTo(6.6, 11.8)
+        pen_path.closeSubpath()
+        p.drawPath(pen_path)
+        p.drawLine(QPointF(9.1, 4.5), QPointF(11.5, 6.9))
     elif name == "duplicate":
         p.drawRoundedRect(QRectF(5.2, 5.2, 7.8, 7.8), 1.4, 1.4)
         p.drawLine(QPointF(3, 10.2), QPointF(3, 3.5))

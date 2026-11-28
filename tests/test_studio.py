@@ -2772,3 +2772,273 @@ with pytest.raises(ValueError, match='должно быть позже'):
         capture_output=True, text=True, timeout=15, check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_studio_bugfixes_import_roundtrip_and_project_integrity():
+    from decui.studio_import import import_python_project
+    from decui.studio_project import (
+        StudioEntity,
+        StudioField,
+        StudioFormConfig,
+        StudioFormNode,
+        StudioMovement,
+        StudioProject,
+        StudioRegister,
+        StudioRegisterMember,
+        StudioReport,
+        StudioTablePart,
+        StudioValidation,
+        form_source,
+    )
+
+    project = StudioProject(
+        title="Проверка",
+        app_id="verify_app",
+        entities=[
+            StudioEntity(
+                name="Goal",
+                label="Цели",
+                kind="Справочник",
+                fields=[
+                    StudioField("title", "Название", required=True),
+                    StudioField("limit_date", "Срок", kind="Date"),
+                ],
+            ),
+            StudioEntity(
+                name="Order",
+                label="Заказы",
+                kind="Документ",
+                fields=[
+                    StudioField("goal", "Цель", kind="Ref", target="Goal"),
+                    StudioField("doc_date", "Дата документа", kind="Date"),
+                    StudioField("urgent", "Срочно", kind="Boolean"),
+                    StudioField("note", "Комментарий"),
+                    StudioField("amount", "Сумма", kind="Decimal"),
+                ],
+                table_parts=[
+                    StudioTablePart("Items", "Позиции", [
+                        StudioField("amount", "Сумма строки", kind="Decimal"),
+                    ]),
+                ],
+                commands={"mark_done": "Готово"},
+                code="def mark_done(self) -> None:\n    self.urgent = True\n",
+                movements=[
+                    StudioMovement(
+                        register="Ledger",
+                        period_field="doc_date",
+                        mapping={"goal": "header:goal", "amount": "header:amount"},
+                    ),
+                ],
+                validations=[
+                    StudioValidation(
+                        kind="compare",
+                        target="doc_date",
+                        operator="<=",
+                        other="goal.limit_date",
+                        message="Дата позже срока цели",
+                    ),
+                ],
+            ),
+        ],
+        registers=[
+            StudioRegister(
+                name="Ledger",
+                kind="Сведения",
+                members=[
+                    StudioRegisterMember("goal", "Цель", "Измерение", "Ссылка", target="Goal"),
+                    StudioRegisterMember("amount", "Сумма", "Ресурс", "Десятичное"),
+                ],
+            ),
+        ],
+        reports=[
+            StudioReport(
+                name="OrderReport",
+                title="Отчёт по заказам",
+                entity="Order",
+                columns=["goal", "amount"],
+                posted_only=True,
+                date_filter="doc_date",
+                choice_filter_field="urgent",
+                text_filter_field="note",
+                order_by="-amount",
+                group_by=["goal"],
+                row_styles=[{"field": "urgent", "value": "True", "style": "current"}],
+            ),
+            StudioReport(
+                name="ItemsReport",
+                title="Строки заказов",
+                entity="Order",
+                table_part="Items",
+                columns=["amount"],
+            ),
+        ],
+    )
+
+    # Round-trip generated source through AST importer
+    src = project.source()
+    imported, _warnings = import_python_project(src)
+    imp_order = next(e for e in imported.entities if e.name == "Order")
+    assert imp_order.commands == {"mark_done": "Готово"}
+    imp_report = next(r for r in imported.reports if r.name == "OrderReport")
+    assert imp_report.posted_only is True
+    assert imp_report.date_filter == "doc_date"
+    assert imp_report.choice_filter_field == "urgent"
+    assert imp_report.text_filter_field == "note"
+    assert imp_report.order_by == "-amount"
+    assert imp_report.group_by == ["goal"]
+    assert len(imp_report.row_styles) == 1
+    assert imp_report.row_styles[0]["style"] == "current"
+
+    # Field rename cascades to movement.period_field, compare dot-paths, and spares table-part columns
+    goal = project.entities[0]
+    order = project.entities[1]
+    project.rename_field_references(order, "", "doc_date", "issued_on")
+    assert order.movements[0].period_field == "issued_on"
+    assert order.validations[0].target == "issued_on"
+    project.rename_field_references(order, "", "goal", "target_goal")
+    assert order.validations[0].other == "target_goal.limit_date"
+    project.rename_field_references(goal, "", "limit_date", "due_date")
+    assert order.validations[0].other == "target_goal.due_date"
+    project.rename_field_references(order, "", "amount", "total_amount")
+    assert project.reports[0].columns == ["target_goal", "total_amount"]
+    assert project.reports[1].columns == ["amount"]
+
+    # lsp_document avoids duplicate __init__ when entity.code defines __init__
+    order.code = "def __init__(self, **values):\n    super().__init__(**values)\n"
+    lsp_src, _spans = project.lsp_document()
+    order_lsp = lsp_src.split("class Order(")[1]
+    assert order_lsp.count("def __init__(") == 1
+
+    # form_source validates Choice visibility_value membership
+    bad_entity = StudioEntity(
+        name="Ticket",
+        label="Заявки",
+        fields=[
+            StudioField("status", "Статус", kind="Choice", choices="NEW: Новая, DONE: Закрыта"),
+            StudioField("reason", "Причина"),
+        ],
+        form=StudioFormConfig(
+            enabled=True,
+            items=[
+                StudioFormNode("field", target="status"),
+                StudioFormNode("field", target="reason", visibility_field="status", visibility_value="UNKNOWN"),
+            ],
+        ),
+    )
+    with pytest.raises(ValueError, match="условие видимости"):
+        form_source(bad_entity, set())
+
+
+def test_studio_bugfixes_ui_icons_editor_diagram_commands_and_renames():
+    from PySide6.QtCore import QPointF, Qt, QTimer
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication, QDialogButtonBox, QPushButton
+
+    from decui.studio import StudioWindow
+    from decui.studio_form_designer import render_studio_form_preview
+    from decui.studio_icons import studio_icon
+    from decui.studio_project import StudioEntity, StudioField, StudioReport, invoice_template
+    from decui.studio_tools import ReportAdvancedDialog
+    from decui.ui.python_editor import PythonEditor
+
+    app = QApplication.instance() or QApplication([])
+
+    # Missing 'edit' icon now renders non-transparent pixels
+    edit_img = studio_icon("edit", size=16).pixmap(16, 16).toImage()
+    assert any(edit_img.pixelColor(x, y).alpha() > 0 for x in range(16) for y in range(16))
+
+    # PythonEditor.replace_next handles case-insensitive selections
+    editor = PythonEditor()
+    editor.setPlainText("Hello world")
+    assert editor.find_text("hello") is True
+    assert editor.replace_next("hello", "Hi") is True
+    assert editor.toPlainText() == "Hi world"
+    editor.deleteLater()
+
+    # Auto-layout preview wires conditional visibility
+    cond_entity = StudioEntity(
+        name="Task",
+        label="Задачи",
+        fields=[
+            StudioField("flag", "Включить", kind="Boolean"),
+            StudioField("details", "Детали", visibility_field="flag", visibility_value=True),
+        ],
+    )
+    preview_widget = render_studio_form_preview(cond_entity)
+    assert preview_widget is not None
+    preview_widget.deleteLater()
+
+    window = StudioWindow()
+    try:
+        window.project = invoice_template()
+        window.project.start_target = "Invoice"
+        window._load_project()
+
+        # Entity rename preserves updated start_target across subsequent _store() calls
+        inv_idx = next(i for i, e in enumerate(window.project.entities) if e.name == "Invoice")
+        window.entities.setCurrentRow(inv_idx)
+        window.name.setText("SalesInvoice")
+        window._store()
+        assert window.project.start_target == "SalesInvoice"
+        window._store()
+        assert window.project.start_target == "SalesInvoice"
+
+        # ER diagram click navigates cleanly to register
+        window.overview.refresh(window.project)
+        diagram = window.overview.diagram
+        reg_card = next(c for c in diagram._cards if c[5] == "Регистры")
+        center = QPointF(reg_card[0].center())
+        evt = QMouseEvent(
+            QMouseEvent.Type.MouseButtonPress,
+            center,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        diagram.mousePressEvent(evt)
+        assert window.tabs.tabText(window.tabs.currentIndex()) == "Регистры"
+
+        # ReportAdvancedDialog refreshes field pickers when switching table_part
+        sales_inv = next(e for e in window.project.entities if e.name == "SalesInvoice")
+        inv_report = StudioReport("InvReport", "Накладные", "SalesInvoice", ["number"])
+        rep_dlg = ReportAdvancedDialog(window, inv_report, sales_inv, window.project)
+        assert rep_dlg.table_part.count() >= 2
+        rep_dlg.table_part.setCurrentIndex(1)
+        assert any(rep_dlg.chart_value.itemData(i) == "quantity" for i in range(rep_dlg.chart_value.count()))
+        rep_dlg.close()
+        rep_dlg.deleteLater()
+
+        # Visual no-code action persists into window.code and survives _store()
+        prod_idx = next(i for i, e in enumerate(window.project.entities) if e.name == "Product")
+        window.entities.setCurrentRow(prod_idx)
+
+        def create_and_save_visual_action():
+            cmds_modal = QApplication.activeModalWidget()
+            assert cmds_modal is not None
+
+            def accept_visual_builder():
+                builder = QApplication.activeModalWidget()
+                assert builder is not None and builder is not cmds_modal
+                builder.findChild(QDialogButtonBox).accepted.emit()
+
+                def accept_cmds():
+                    cmds_modal.findChild(QDialogButtonBox).accepted.emit()
+
+                QTimer.singleShot(0, accept_cmds)
+
+            QTimer.singleShot(0, accept_visual_builder)
+            btn = next(b for b in cmds_modal.findChildren(QPushButton) if "без кода" in b.text())
+            btn.click()
+
+        QTimer.singleShot(0, create_and_save_visual_action)
+        window._edit_commands()
+        app.processEvents()
+        assert "def otmetit_vypolnennym(self) -> None:" in window.code.toPlainText()
+        window._store()
+        assert "def otmetit_vypolnennym(self) -> None:" in window.current.code
+    finally:
+        window.saved = repr(window.project)
+        window._dirty = False
+        window.close()
+        app.processEvents()
+

@@ -454,7 +454,7 @@ def _parse_visual_report(
                 auto_run = val
             elif key == "sortable" and isinstance(val, bool):
                 sortable = val
-            elif key == "group_by" and isinstance(val, list):
+            elif key == "group_by" and isinstance(val, (list, tuple)):
                 group_by = [str(x) for x in val]
             elif key == "chart" and isinstance(val, dict):
                 chart_label = str(val.get("label", ""))
@@ -538,7 +538,22 @@ def _parse_visual_report(
     choice_filter_field = ""
     text_filter_field = ""
     detected_ref = ""
+    row_styles: list[dict[str, str]] = []
     for node in ast.walk(execute_fn):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            target_id = ""
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                target_id = node.targets[0].id
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                target_id = node.target.id
+            if target_id == "filters" and isinstance(node.value, ast.Dict):
+                for k_node, v_node in zip(node.value.keys, node.value.values):
+                    if k_node is not None and _safe_eval(k_node, env) == "posted" and _safe_eval(v_node, env) is True:
+                        posted_only = True
+            elif target_id == "order" and isinstance(node.value, ast.IfExp):
+                ov = _safe_eval(node.value.body, env)
+                if isinstance(ov, str):
+                    order_by = ov
         if isinstance(node, ast.Call) and _call_name(node.func) == "filter" and node.args and isinstance(node.args[0], ast.Name):
             if node.args[0].id in entity_names:
                 entity_name = node.args[0].id
@@ -549,6 +564,15 @@ def _parse_visual_report(
                             order_by = ov
                     elif kw.arg == "posted" and _safe_eval(kw.value, env) is True:
                         posted_only = True
+        elif isinstance(node, ast.Call) and _call_name(node.func) == "sort" and isinstance(node.func, ast.Attribute):
+            if isinstance(node.func.value, ast.Name) and node.func.value.id == "known":
+                key_kw = next((kw.value for kw in node.keywords if kw.arg == "key"), None)
+                rev_kw = next((kw.value for kw in node.keywords if kw.arg == "reverse"), None)
+                if isinstance(key_kw, ast.Lambda) and isinstance(key_kw.body, ast.Subscript):
+                    sf = _safe_eval(key_kw.body.slice, env)
+                    if isinstance(sf, str):
+                        rev = bool(_safe_eval(rev_kw, env)) if rev_kw is not None else False
+                        order_by = f"-{sf}" if rev else sf
         elif isinstance(node, ast.Call) and _call_name(node.func) == "update":
             for kw in node.keywords:
                 if kw.arg == "_entity_class" and isinstance(kw.value, ast.Name) and kw.value.id in entity_names:
@@ -568,21 +592,78 @@ def _parse_visual_report(
                         table_part = attr_s
         elif isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "filters":
             s_val = _safe_eval(node.slice, env)
-            if isinstance(s_val, str) and s_val.endswith("__gte") and has_date_range:
-                date_filter = s_val.removesuffix("__gte")
+            if isinstance(s_val, str) and (s_val.endswith("__date_range") or s_val.endswith("__gte")) and has_date_range:
+                date_filter = s_val.removesuffix("__date_range").removesuffix("__gte")
             elif isinstance(s_val, str) and "__" not in s_val and s_val != "posted":
-                # Could be ref_filter or choice_filter_field
+                # Could be ref_filter or choice_filter_field (including Boolean Compare expr)
                 for parent in ast.walk(execute_fn):
                     if isinstance(parent, ast.Assign) and node in parent.targets:
-                        val_name = parent.value.id if isinstance(parent.value, ast.Name) else ""
-                        if val_name and val_name in choice_params:
+                        rhs_names = {n.id for n in ast.walk(parent.value) if isinstance(n, ast.Name)}
+                        if rhs_names & set(choice_params):
                             choice_filter_field = s_val
-                        elif val_name:
+                        elif isinstance(parent.value, ast.Name):
                             detected_ref = s_val
-        elif isinstance(node, ast.Compare) and string_params:
-            for sub in ast.walk(node):
-                if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and sub.value in columns:
-                    text_filter_field = sub.value
+        elif isinstance(node, ast.Compare):
+            cmp_names = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+            if string_params and "filter_text_q" in cmp_names:
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Call) and _call_name(sub.func) in ("getattr", "get"):
+                        arg_idx = 1 if _call_name(sub.func) == "getattr" else 0
+                        if len(sub.args) > arg_idx and isinstance(sub.args[arg_idx], ast.Constant) and isinstance(sub.args[arg_idx].value, str):
+                            text_filter_field = sub.args[arg_idx].value
+                            break
+            elif "selected" in cmp_names and not detected_ref:
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Call) and _call_name(sub.func) == "get" and isinstance(sub.func, ast.Attribute) and isinstance(sub.func.value, ast.Name) and sub.func.value.id == "line":
+                        if sub.args and isinstance(sub.args[0], ast.Constant) and isinstance(sub.args[0].value, str):
+                            detected_ref = sub.args[0].value
+                            break
+            elif (cmp_names & set(choice_params)) and not choice_filter_field:
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Call) and _call_name(sub.func) == "get" and isinstance(sub.func, ast.Attribute) and isinstance(sub.func.value, ast.Name) and sub.func.value.id == "line":
+                        if sub.args and isinstance(sub.args[0], ast.Constant) and isinstance(sub.args[0].value, str):
+                            choice_filter_field = sub.args[0].value
+                            break
+        elif isinstance(node, ast.If):
+            # Recognize Studio-generated row_styles blocks:
+            # if db.can_read_field(Entity, 'field') and (...):
+            #     row['_style'] = ...; row['_color'] = ...; row['_bold'] = True
+            style_entry: dict[str, str] = {}
+            for body_stmt in node.body:
+                if (
+                    isinstance(body_stmt, ast.Assign)
+                    and len(body_stmt.targets) == 1
+                    and isinstance(body_stmt.targets[0], ast.Subscript)
+                    and isinstance(body_stmt.targets[0].value, ast.Name)
+                    and body_stmt.targets[0].value.id == "row"
+                ):
+                    rk = _safe_eval(body_stmt.targets[0].slice, env)
+                    rv = _safe_eval(body_stmt.value, env)
+                    if rk == "_style" and isinstance(rv, str):
+                        style_entry["style"] = rv
+                    elif rk == "_color" and isinstance(rv, str):
+                        style_entry["color"] = rv
+                    elif rk == "_bold" and rv is True:
+                        style_entry["bold"] = "1"
+            if style_entry and isinstance(node.test, ast.BoolOp) and len(node.test.values) == 2:
+                cond = node.test.values[1]
+                if isinstance(cond, ast.Compare) and len(cond.comparators) == 1:
+                    s_field = ""
+                    for sub in ast.walk(cond.left):
+                        if isinstance(sub, ast.Call) and _call_name(sub.func) in ("getattr", "get"):
+                            arg_idx = 1 if _call_name(sub.func) == "getattr" else 0
+                            if len(sub.args) > arg_idx and isinstance(sub.args[arg_idx], ast.Constant) and isinstance(sub.args[arg_idx].value, str):
+                                s_field = sub.args[arg_idx].value
+                                break
+                    s_val = _safe_eval(cond.comparators[0], env)
+                    if s_field and s_val is not None:
+                        row_styles.append({
+                            "field": s_field,
+                            "value": str(s_val),
+                            "style": style_entry.get("style", ""),
+                            "color": style_entry.get("color", ""),
+                            "bold": style_entry.get("bold", ""),
+                        })
 
     if entity_name and has_entity_tag:
         return StudioReport(
@@ -610,6 +691,7 @@ def _parse_visual_report(
             chart_value=chart_value,
             chart_title=chart_title,
             chart_color=chart_color,
+            row_styles=row_styles,
         )
     return None
 
@@ -846,14 +928,19 @@ def import_python_project(
                             parsed = _parse_field(attr, stmt.value, env, entity_names)
                             if parsed is not None:
                                 fields.append(parsed)
-                            elif _call_name(stmt.value.func) == "command":
-                                # e.g. mark = command('Отметить')(mark)
-                                if stmt.value.args and isinstance(stmt.value.args[0], ast.Call):
-                                    cmd_call = stmt.value.args[0]
-                                    if cmd_call.args:
-                                        lbl = _safe_eval(cmd_call.args[0], env)
-                                        if isinstance(lbl, str):
-                                            commands[attr] = lbl
+                            elif (
+                                isinstance(stmt.value.func, ast.Call)
+                                and _call_name(stmt.value.func.func) in _CMD_DECORATORS
+                            ):
+                                # e.g. mark = command('Отметить')(mark) or action('Отметить')(mark)
+                                cmd_call = stmt.value.func
+                                lbl_node = cmd_call.args[0] if cmd_call.args else next(
+                                    (kw.value for kw in cmd_call.keywords if kw.arg == "label"), None,
+                                )
+                                if lbl_node is not None:
+                                    lbl = _safe_eval(lbl_node, env)
+                                    if isinstance(lbl, str):
+                                        commands[attr] = lbl
                     elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
                         attr = stmt.target.id
                         if attr.startswith("_"):

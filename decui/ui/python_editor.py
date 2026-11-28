@@ -252,6 +252,7 @@ class _EditorFindBar(QWidget):
         self.replacement = QLineEdit()
         self.replacement.setPlaceholderText("Заменить на…")
         self.replacement.setMinimumWidth(160)
+        self.replacement.returnPressed.connect(lambda: self._editor.replace_next(self.query.text(), self.replacement.text()))
         rep_one = QPushButton("Заменить")
         rep_one.setProperty("compact", True)
         rep_one.clicked.connect(lambda: self._editor.replace_next(self.query.text(), self.replacement.text()))
@@ -705,7 +706,7 @@ class PythonEditor(QPlainTextEdit):
         if self.isReadOnly() or not query:
             return False
         cursor = self.textCursor()
-        if cursor.hasSelection() and cursor.selectedText() == query:
+        if cursor.hasSelection() and cursor.selectedText().casefold() == query.casefold():
             cursor.insertText(replacement)
         return self.find_text(query)
 
@@ -1087,7 +1088,8 @@ class PythonEditor(QPlainTextEdit):
             p_lbl = params[active_param].get("label", "")
             if isinstance(p_lbl, str) and p_lbl:
                 esc_p = _html.escape(p_lbl)
-                rendered = rendered.replace(esc_p, f"<b style='color:#1d4ed8'>{esc_p}</b>", 1)
+                accent = "#6ea8fe" if self._theme == "dark" else "#1d4ed8"
+                rendered = rendered.replace(esc_p, f"<b style='color:{accent}'>{esc_p}</b>", 1)
         self._sig_popup.setText(rendered)
         self._sig_popup.adjustSize()
         pos = self.viewport().mapToGlobal(self.cursorRect().topLeft())
