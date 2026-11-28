@@ -309,7 +309,7 @@ def render_studio_form_preview(entity: StudioEntity, project: StudioProject | No
                 if node.style == "heading":
                     lbl.setProperty("heading", True)
                 elif node.style == "muted":
-                    lbl.setStyleSheet("color: #566577; font-size: 12px;")
+                    lbl.setStyleSheet("color: #868a91; font-size: 12px;")
                 elif node.style == "info":
                     lbl.setStyleSheet("background: #eaf2fd; color: #163761; border: 1px solid #cbd6e6; border-radius: 6px; padding: 8px;")
                 elif node.style == "warning":

@@ -294,7 +294,7 @@ class FormPreviewDialog(QDialog):
             meta_notes.append(f"Печать: {entity.print_form.title}")
         if meta_notes:
             info = QLabel(" · ".join(meta_notes))
-            info.setStyleSheet("color: #566577; font-size: 12px;")
+            info.setStyleSheet("color: #868a91; font-size: 12px;")
             body_layout.addWidget(info)
 
         if entity.workflow is not None:

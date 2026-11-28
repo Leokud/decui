@@ -603,3 +603,135 @@ o_form.close()
 """
     res = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
     assert res.returncode == 0, f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+
+
+def test_python_editor_pycharm_hotkeys_and_dark_theme(qapp):
+    from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
+    from PySide6.QtCore import QEvent
+    from decui.ui.python_editor import EditorDiagnostic
+
+    ed = PythonEditor()
+    try:
+        # Dark theme & error selection count invariant
+        ed.set_theme("dark")
+        assert ed._theme == "dark"
+        assert "#1e1f22" in ed.styleSheet()
+        ed.setPlainText("alpha = 1\nbeta = 2\ngamma = 3")
+        ed.set_error_line(2)
+        assert len(ed.extraSelections()) == 2
+        ed.set_error_line(None)
+
+        # Ctrl+D duplicate_line
+        cur = ed.textCursor()
+        cur.setPosition(0)
+        ed.setTextCursor(cur)
+        ed.duplicate_line()
+        assert ed.toPlainText().splitlines() == ["alpha = 1", "alpha = 1", "beta = 2", "gamma = 3"]
+
+        # Ctrl+Y delete_line
+        ed.delete_line()
+        assert ed.toPlainText().splitlines() == ["alpha = 1", "beta = 2", "gamma = 3"]
+
+        # Alt+Shift+Down move_line
+        cur = ed.textCursor()
+        cur.setPosition(0)
+        ed.setTextCursor(cur)
+        ed.move_line(1)
+        assert ed.toPlainText().splitlines() == ["beta = 2", "alpha = 1", "gamma = 3"]
+
+        # Alt+Shift+Up move_line
+        ed.move_line(-1)
+        assert ed.toPlainText().splitlines() == ["alpha = 1", "beta = 2", "gamma = 3"]
+
+        # Ctrl+W / Ctrl+Shift+W extend / shrink selection
+        cur = ed.textCursor()
+        cur.setPosition(2)
+        ed.setTextCursor(cur)
+        ed.extend_selection()
+        assert ed.textCursor().selectedText() == "alpha"
+        ed.extend_selection()
+        assert ed.textCursor().selectedText() == "alpha = 1"
+        ed.shrink_selection()
+        assert ed.textCursor().selectedText() == "alpha"
+
+        # Shift+Enter starts indented line below even from middle of line
+        ed.setPlainText("if True:\n    x = 1")
+        cur = ed.textCursor()
+        cur.setPosition(11)  # middle of `    x = 1`
+        ed.setTextCursor(cur)
+        ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+        ed.keyPressEvent(ev)
+        assert ed.toPlainText() == "if True:\n    x = 1\n    "
+
+        # Ctrl+Alt+L reformat_code
+        ed.setPlainText("a = 1   \n\n\n\n\tb = 2  ")
+        ed.reformat_code()
+        assert ed.toPlainText() == "a = 1\n\n\n    b = 2\n"
+
+        # F2 / Shift+F2 diagnostic navigation
+        ed.set_diagnostics([
+            EditorDiagnostic(0, 0, 0, 1, 1, "err1"),
+            EditorDiagnostic(3, 4, 3, 5, 2, "warn2"),
+        ])
+        cur = ed.textCursor()
+        cur.setPosition(0)
+        ed.setTextCursor(cur)
+        assert ed.jump_to_diagnostic(forward=True) is True
+        assert ed.textCursor().blockNumber() == 3
+        assert ed.jump_to_diagnostic(forward=False) is True
+        assert ed.textCursor().blockNumber() == 0
+
+        # Confirm PyCharm shortcuts exist on editor
+        shortcuts = {s.key().toString(QKeySequence.SequenceFormat.PortableText) for s in ed.findChildren(QShortcut)}
+        for expected in ("Ctrl+D", "Ctrl+Y", "Ctrl+R", "Ctrl+P", "Ctrl+B", "Ctrl+Q", "Ctrl+W", "Ctrl+Alt+L", "F2"):
+            assert expected in shortcuts
+    finally:
+        ed.close()
+        ed.deleteLater()
+
+
+def test_studio_pycharm_theme_and_ide_hotkeys(qapp):
+    from PySide6.QtGui import QKeySequence
+
+    window = StudioWindow()
+    try:
+        # Default Studio theme is PyCharm Dark
+        assert window._theme == "dark"
+        assert "#2b2d30" in window.styleSheet()
+        assert window.code._theme == "dark"
+        assert window.source._theme == "dark"
+
+        # Toggle to light and back to dark
+        window.toggle_theme()
+        assert window._theme == "light"
+        assert "#f5f7fb" in window.styleSheet()
+        assert window.code._theme == "light"
+        window.toggle_theme()
+        assert window._theme == "dark"
+
+        # Window PyCharm IDE actions & tool-window navigation
+        action_keys = {
+            act.shortcut().toString(QKeySequence.SequenceFormat.PortableText)
+            for act in window.actions()
+            if not act.shortcut().isEmpty()
+        }
+        for key in ("Shift+F10", "Ctrl+F9", "Ctrl+F2", "Ctrl+Shift+F10", "Ctrl+F12", "Ctrl+N", "Ctrl+Shift+A", "Ctrl+Alt+T", "Alt+2", "Alt+4", "Alt+6", "Alt+7"):
+            assert key in action_keys
+
+        # Trigger Alt+6 / Alt+7 / Alt+2 equivalents directly
+        for act in window.actions():
+            seq = act.shortcut().toString(QKeySequence.SequenceFormat.PortableText)
+            if seq == "Alt+6":
+                act.trigger()
+                assert window.bottom_tabs.currentWidget() is window.problems_list
+            elif seq == "Alt+7":
+                act.trigger()
+                assert window.bottom_tabs.currentWidget() is window.symbols_tree
+            elif seq == "Alt+2":
+                act.trigger()
+                assert window.tabs.currentWidget() is window.form_designer
+    finally:
+        window._dirty = False
+        window.saved = repr(window.project)
+        window.close()
+        window.deleteLater()

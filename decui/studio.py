@@ -120,7 +120,7 @@ from decui.studio_tools import (
 from decui.ui.editors import create_editor, get_editor_value
 from decui.ui.form import FieldLayout
 from decui.ui.python_editor import EditorDiagnostic, PythonEditor
-from decui.ui.theme import DESKTOP_STYLE
+from decui.ui.theme import studio_stylesheet
 
 _MAX_RECENT_PROJECTS = 8
 
@@ -209,9 +209,14 @@ class StudioWindow(QMainWindow):
         self.process.finished.connect(self._finished)
         self.process.errorOccurred.connect(self._process_error)
         self.setWindowTitle("DECUI Studio")
-        self.setStyleSheet(DESKTOP_STYLE)
+        self._theme = "dark"
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            saved_theme = QSettings("DECUI", "Studio").value("ide_theme", "dark")
+            if saved_theme in ("dark", "light"):
+                self._theme = str(saved_theme)
         self.resize(1120, 810)
         self._build()
+        self._apply_theme(self._theme, persist=False)
         self._load_project()
         auto_lsp = os.environ.get("DECUI_DISABLE_LSP") != "1" and (
             not os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("DECUI_ENABLE_LSP") == "1"
@@ -225,10 +230,16 @@ class StudioWindow(QMainWindow):
         layout = QVBoxLayout(root)
         layout.setContentsMargins(18, 14, 18, 14)
         bar = QHBoxLayout()
-        for title, slot in (("Новый", self.new_project), ("Шаблоны", self.choose_template),
-                            ("Открыть", self.open_project), ("Сохранить", self.save_project),
-                            ("Проверить", self.check), ("Запустить", self.preview)):
+        for title, tip, slot in (
+            ("Новый", "Создать пустой проект (Ctrl+N / Ctrl+Shift+A)", self.new_project),
+            ("Шаблоны", "Открыть готовый шаблон", self.choose_template),
+            ("Открыть", "Открыть проект (Ctrl+O)", self.open_project),
+            ("Сохранить", "Сохранить проект (Ctrl+S)", self.save_project),
+            ("Проверить", "Проверить проект и схему БД (Ctrl+F9)", self.check),
+            ("Запустить", "Запустить приложение (Shift+F10)", self.preview),
+        ):
             button = QPushButton(title)
+            button.setToolTip(tip)
             button.setProperty("primary", title == "Запустить")
             button.clicked.connect(slot)
             bar.addWidget(button)
@@ -240,6 +251,10 @@ class StudioWindow(QMainWindow):
         actions_menu.addAction("Сохранить как…", self.save_project_as)
         actions_menu.addAction("Открыть папку проекта", self._open_project_folder)
         actions_menu.addSeparator()
+        self._theme_action = actions_menu.addAction("Переключить тему (Светлая / PyCharm Dark)", self.toggle_theme)
+        actions_menu.addAction("Перейти к объекту / отчёту… (Ctrl+N)", self._quick_navigate_dialog)
+        actions_menu.addAction("Найти действие (Ctrl+Shift+A)…", self._find_action_dialog)
+        actions_menu.addSeparator()
         self._undo_action = actions_menu.addAction("Отменить изменение структуры", self.undo)
         self._redo_action = actions_menu.addAction("Повторить изменение структуры", self.redo)
         self._undo_action.setEnabled(False)
@@ -247,7 +262,7 @@ class StudioWindow(QMainWindow):
         actions_menu.addSeparator()
         actions_menu.addAction("Запустить с рабочей базой", self.preview_persistent)
         actions_menu.addAction("Запустить с копией…", self.preview_backup)
-        actions_menu.addAction("Запустить автотест проекта", self.run_smoke_tests)
+        actions_menu.addAction("Запустить автотест проекта (Ctrl+Shift+F10)", self.run_smoke_tests)
         actions_menu.addSeparator()
         db_menu = actions_menu.addMenu("База данных")
         db_menu.addAction("Инспектор базы данных…", self.inspect_database)
@@ -260,7 +275,7 @@ class StudioWindow(QMainWindow):
         actions_menu.addAction("Экспорт Python", self.export)
         actions_menu.addAction("Экспорт полного проекта…", self.export_full)
         actions_menu.addAction("Собрать", self.build)
-        actions_menu.addAction("Остановить", self.process.terminate)
+        actions_menu.addAction("Остановить (Ctrl+F2)", self.process.terminate)
         more.setMenu(actions_menu)
         bar.addWidget(more)
         bar.addStretch()
@@ -268,10 +283,25 @@ class StudioWindow(QMainWindow):
         guide.clicked.connect(self._open_guide)
         bar.addWidget(guide)
         layout.addLayout(bar)
-        self._shortcut("Новый проект", QKeySequence.StandardKey.New, self.new_project)
+        self._palette_actions = []
+        self._shortcut("Новый проект", QKeySequence("Ctrl+Shift+N"), self.new_project)
         self._shortcut("Открыть проект", QKeySequence.StandardKey.Open, self.open_project)
         self._shortcut("Сохранить проект", QKeySequence.StandardKey.Save, self.save_project)
         self._shortcut("Сохранить проект как", QKeySequence("Ctrl+Shift+S"), self.save_project_as)
+        self._shortcut("Запустить приложение", QKeySequence("Shift+F10"), self.preview)
+        self._shortcut("Запустить приложение (F5)", QKeySequence(Qt.Key.Key_F5), self.preview)
+        self._shortcut("Остановить приложение", QKeySequence("Ctrl+F2"), self.process.terminate)
+        self._shortcut("Проверить проект", QKeySequence("Ctrl+F9"), self.check)
+        self._shortcut("Запустить автотест проекта", QKeySequence("Ctrl+Shift+F10"), self.run_smoke_tests)
+        self._shortcut("Структура кода (символы)", QKeySequence("Ctrl+F12"), self._focus_symbols_tree)
+        self._shortcut("Перейти к объекту / отчёту", QKeySequence("Ctrl+N"), self._quick_navigate_dialog)
+        self._shortcut("Найти действие Studio", QKeySequence("Ctrl+Shift+A"), self._find_action_dialog)
+        self._shortcut("Переключить тему IDE", QKeySequence("Ctrl+Alt+T"), self.toggle_theme)
+        self._shortcut("Панель объектов (Alt+1)", QKeySequence("Alt+1"), lambda: self.entities.setFocus())
+        self._shortcut("Конструктор формы (Alt+2)", QKeySequence("Alt+2"), lambda: self.tabs.setCurrentWidget(self.form_designer))
+        self._shortcut("Журнал проекта (Alt+4)", QKeySequence("Alt+4"), lambda: self.bottom_tabs.setCurrentWidget(self.console))
+        self._shortcut("Проблемы LSP (Alt+6)", QKeySequence("Alt+6"), lambda: self.bottom_tabs.setCurrentWidget(self.problems_list))
+        self._shortcut("Символы кода (Alt+7)", QKeySequence("Alt+7"), self._focus_symbols_tree)
 
         splitter = QSplitter()
         layout.addWidget(splitter, 1)
@@ -794,6 +824,131 @@ class StudioWindow(QMainWindow):
         action.setShortcut(keys)
         action.triggered.connect(slot)
         self.addAction(action)
+        seq = keys.toString(QKeySequence.SequenceFormat.NativeText) if isinstance(keys, QKeySequence) else QKeySequence(keys).toString()
+        self._palette_actions.append((title, seq, slot))
+
+    def _apply_theme(self, theme: str, *, persist: bool = True) -> None:
+        """Apply 'dark' (PyCharm New UI Dark) or 'light' theme across Studio and all PythonEditors."""
+        self._theme = "dark" if theme == "dark" else "light"
+        self.setStyleSheet(studio_stylesheet(self._theme))
+        for ed in (self.code, self.form_designer.form_code_editor, self.imports, self.logic, self.source):
+            ed.set_theme(self._theme)
+        muted = "#9da0a8" if self._theme == "dark" else "#566577"
+        self.numbering_sample.setStyleSheet(f"color: {muted}; font-size: 12px;")
+        self.form_designer.empty_hint.setStyleSheet(f"color: {muted}; padding: 16px;")
+        if hasattr(self, "_theme_action"):
+            next_label = "Светлая" if self._theme == "dark" else "PyCharm Dark"
+            self._theme_action.setText(f"Переключить тему на {next_label} (Ctrl+Alt+T)")
+        if persist and not os.environ.get("PYTEST_CURRENT_TEST"):
+            QSettings("DECUI", "Studio").setValue("ide_theme", self._theme)
+
+    def toggle_theme(self) -> None:
+        """Toggle Studio UI and code editors between PyCharm Dark and Light themes."""
+        self._apply_theme("light" if self._theme == "dark" else "dark")
+
+    def _focus_symbols_tree(self) -> None:
+        self.bottom_tabs.setCurrentWidget(self.symbols_tree)
+        self.symbols_tree.setFocus()
+
+    def _open_searchable_picker(self, title: str, placeholder: str, entries: list[tuple[str, object]]) -> object | None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.resize(520, 380)
+        layout = QVBoxLayout(dialog)
+        search = QLineEdit()
+        search.setPlaceholderText(placeholder)
+        layout.addWidget(search)
+        listing = QListWidget()
+        layout.addWidget(listing, 1)
+        chosen: list[object] = []
+
+        def refresh(needle: str = "") -> None:
+            q = needle.strip().casefold()
+            listing.clear()
+            for label, payload in entries:
+                if not q or q in label.casefold():
+                    item = QListWidgetItem(label)
+                    item.setData(Qt.ItemDataRole.UserRole, payload)
+                    listing.addItem(item)
+            if listing.count() > 0:
+                listing.setCurrentRow(0)
+
+        def accept_selected() -> None:
+            item = listing.currentItem()
+            if item is not None:
+                chosen.append(item.data(Qt.ItemDataRole.UserRole))
+                dialog.accept()
+
+        search.textChanged.connect(refresh)
+        search.returnPressed.connect(accept_selected)
+        listing.itemDoubleClicked.connect(lambda _it: accept_selected())
+        refresh()
+        dialog.exec()
+        dialog.deleteLater()
+        return chosen[0] if chosen else None
+
+    def _quick_navigate_dialog(self) -> None:
+        """Jump quickly to any entity, report, register, or editor tab (PyCharm Ctrl+N)."""
+        self._store()
+        entries: list[tuple[str, tuple[str, int]]] = []
+        for idx, ent in enumerate(self.project.entities):
+            entries.append((f"[Объект · {ent.kind}] {ent.label} ({ent.name})", ("entity", idx)))
+        for idx, rep in enumerate(self.project.reports):
+            entries.append((f"[Отчёт] {rep.title} ({rep.name})", ("report", idx)))
+        for idx, reg in enumerate(self.project.registers):
+            entries.append((f"[Регистр · {reg.kind}] {reg.name}", ("register", idx)))
+        for i in range(self.tabs.count()):
+            entries.append((f"[Вкладка] {self.tabs.tabText(i)}", ("tab", i)))
+        picked = self._open_searchable_picker("Перейти к элементу проекта (Ctrl+N)", "Введите имя объекта, отчёта или вкладки…", entries)
+        if not isinstance(picked, tuple) or len(picked) != 2:
+            return
+        kind, idx = picked
+        if kind == "entity":
+            self.entity_filter.clear()
+            self.entities.setCurrentRow(idx)
+            self.tabs.setCurrentIndex(0)
+        elif kind == "report":
+            for i in range(self.tabs.count()):
+                if self.tabs.tabText(i) == "Отчёты":
+                    self.tabs.setCurrentIndex(i)
+                    break
+            self.report_list.setCurrentRow(idx)
+        elif kind == "register":
+            for i in range(self.tabs.count()):
+                if self.tabs.tabText(i) == "Регистры":
+                    self.tabs.setCurrentIndex(i)
+                    break
+            self.register_list.setCurrentRow(idx)
+        elif kind == "tab":
+            self.tabs.setCurrentIndex(idx)
+
+    def _find_action_dialog(self) -> None:
+        """Search and invoke Studio IDE actions & PyCharm shortcuts (Ctrl+Shift+A)."""
+        extra_actions = [
+            ("Новый проект", "Ctrl+Shift+N", self.new_project),
+            ("Экспорт Python", "", self.export),
+            ("Инспектор базы данных", "", self.inspect_database),
+            ("Режим прямого редактирования app.py", "", lambda: (self.tabs.setCurrentWidget(self.source), self.source_edit_check.toggle())),
+            ("К строке ошибки", "", self._go_to_error),
+            ("Дублировать строку (редактор)", "Ctrl+D", lambda: None),
+            ("Удалить строку (редактор)", "Ctrl+Y", lambda: None),
+            ("Переместить строку вверх/вниз (редактор)", "Alt+Shift+Up/Down", lambda: None),
+            ("Перейти к определению (редактор)", "Ctrl+B / F12", lambda: None),
+            ("Документация / подсказка параметров (редактор)", "Ctrl+Q / Ctrl+P", lambda: None),
+            ("Форматировать код (редактор)", "Ctrl+Alt+L", lambda: None),
+            ("Следующая / предыдущая ошибка (редактор)", "F2 / Shift+F2", lambda: None),
+        ]
+        entries: list[tuple[str, object]] = []
+        seen: set[str] = set()
+        for title, seq, slot in [*self._palette_actions, *extra_actions]:
+            if title in seen:
+                continue
+            seen.add(title)
+            label = f"{title}    [{seq}]" if seq else title
+            entries.append((label, slot))
+        picked = self._open_searchable_picker("Поиск действий и горячих клавиш PyCharm (Ctrl+Shift+A)", "Введите действие или горячую клавишу…", entries)
+        if callable(picked):
+            picked()
 
     def _on_kind_changed(self, value: str) -> None:
         is_doc = value == "Документ"

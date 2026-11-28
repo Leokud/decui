@@ -88,19 +88,35 @@ def _starts_suite(prefix: str) -> bool:
 
 
 class _PythonHighlighter(QSyntaxHighlighter):
-    def __init__(self, editor: QPlainTextEdit) -> None:
+    _LIGHT_STYLES = (
+        ("keyword", "#7045a2", False, False),
+        ("string", "#17653e", False, False),
+        ("comment", "#566577", False, True),
+        ("number", "#92431d", False, False),
+        ("decorator", "#0e7490", False, False),
+        ("defname", "#1d4ed8", True, False),
+        ("selfvar", "#b45309", False, True),
+        ("builtin", "#0f766e", False, False),
+    )
+    _DARK_STYLES = (
+        ("keyword", "#cf8e6d", False, False),
+        ("string", "#6aab73", False, False),
+        ("comment", "#7a7e85", False, True),
+        ("number", "#2aacb8", False, False),
+        ("decorator", "#b3ae60", False, False),
+        ("defname", "#56a8f5", True, False),
+        ("selfvar", "#c77dbb", False, True),
+        ("builtin", "#8888c6", False, False),
+    )
+
+    def __init__(self, editor: QPlainTextEdit, theme: str = "light") -> None:
         super().__init__(editor.document())
         self._formats: dict[str, QTextCharFormat] = {}
-        styles = (
-            ("keyword", "#7045a2", False, False),
-            ("string", "#17653e", False, False),
-            ("comment", "#566577", False, True),
-            ("number", "#92431d", False, False),
-            ("decorator", "#0e7490", False, False),
-            ("defname", "#1d4ed8", True, False),
-            ("selfvar", "#b45309", False, True),
-            ("builtin", "#0f766e", False, False),
-        )
+        self.set_theme(theme)
+
+    def set_theme(self, theme: str) -> None:
+        styles = self._DARK_STYLES if theme == "dark" else self._LIGHT_STYLES
+        self._formats.clear()
         for name, color, bold, italic in styles:
             fmt = QTextCharFormat()
             fmt.setForeground(QColor(color))
@@ -109,6 +125,7 @@ class _PythonHighlighter(QSyntaxHighlighter):
             if italic:
                 fmt.setFontItalic(True)
             self._formats[name] = fmt
+        self.rehighlight()
 
     def highlightBlock(self, text: str) -> None:
         non_bmp = any(ord(character) > 0xFFFF for character in text)
@@ -250,8 +267,21 @@ class _EditorFindBar(QWidget):
         esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         esc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         esc.activated.connect(self.dismiss)
+        self.set_theme("light")
         self.adjustSize()
         self.hide()
+
+    def set_theme(self, theme: str) -> None:
+        if theme == "dark":
+            self.setStyleSheet(
+                "QWidget#editorFindBar { background: #2b2d30; border: 1px solid #43454a; border-radius: 6px; }"
+            )
+            self.status.setStyleSheet("color: #9da0a8; font-size: 11px; padding: 0 4px;")
+        else:
+            self.setStyleSheet(
+                "QWidget#editorFindBar { background: #ffffff; border: 1px solid #cbd6e6; border-radius: 6px; }"
+            )
+            self.status.setStyleSheet("color: #65748a; font-size: 11px; padding: 0 4px;")
 
     def dismiss(self) -> None:
         self.hide()
@@ -259,18 +289,27 @@ class _EditorFindBar(QWidget):
 
 
 class _SignaturePopup(QLabel):
-    """Floating call-signature helper popup triggered by ``(`` or ``,``."""
+    """Floating call-signature helper popup triggered by ``(``, ``,``, or ``Ctrl+P``."""
 
     def __init__(self, editor: PythonEditor) -> None:
         super().__init__(editor, Qt.WindowType.ToolTip)
         self.setTextFormat(Qt.TextFormat.RichText)
         self.setWordWrap(True)
         self.setMaximumWidth(520)
-        self.setStyleSheet(
-            "QLabel { background: #ffffff; color: #172b46; border: 1px solid #cbd6e6; "
-            "border-radius: 6px; padding: 6px 10px; font-family: monospace; font-size: 12px; }"
-        )
+        self.set_theme("light")
         self.hide()
+
+    def set_theme(self, theme: str) -> None:
+        if theme == "dark":
+            self.setStyleSheet(
+                "QLabel { background: #2b2d30; color: #dfe1e5; border: 1px solid #4e5157; "
+                "border-radius: 6px; padding: 6px 10px; font-family: monospace; font-size: 12px; }"
+            )
+        else:
+            self.setStyleSheet(
+                "QLabel { background: #ffffff; color: #172b46; border: 1px solid #cbd6e6; "
+                "border-radius: 6px; padding: 6px 10px; font-family: monospace; font-size: 12px; }"
+            )
 
 
 _DEFAULT_COMPLETIONS = (
@@ -299,7 +338,10 @@ class PythonEditor(QPlainTextEdit):
         self.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.setTabStopDistance(self.fontMetrics().horizontalAdvance("    "))
         self.setMouseTracking(True)
-        self._highlighter = _PythonHighlighter(self)
+        self._theme = "light"
+        self._selection_stack: list[tuple[int, int]] = []
+        self._navigating_selection = False
+        self._highlighter = _PythonHighlighter(self, self._theme)
         self._line_numbers = _LineNumberArea(self)
         self._find_bar = _EditorFindBar(self)
         self._sig_popup = _SignaturePopup(self)
@@ -339,27 +381,87 @@ class PythonEditor(QPlainTextEdit):
         replace_shortcut = QShortcut(QKeySequence("Ctrl+H"), self)
         replace_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         replace_shortcut.activated.connect(lambda: self.open_find(replace=True))
+        pycharm_replace_shortcut = QShortcut(QKeySequence("Ctrl+R"), self)
+        pycharm_replace_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        pycharm_replace_shortcut.activated.connect(lambda: self.open_find(replace=True))
         goto_shortcut = QShortcut(QKeySequence("Ctrl+G"), self)
         goto_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         goto_shortcut.activated.connect(self.go_to_line)
         comment_shortcut = QShortcut(QKeySequence("Ctrl+/"), self)
         comment_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         comment_shortcut.activated.connect(self.toggle_comment)
+        dup_shortcut = QShortcut(QKeySequence("Ctrl+D"), self)
+        dup_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        dup_shortcut.activated.connect(self.duplicate_line)
+        del_shortcut = QShortcut(QKeySequence("Ctrl+Y"), self)
+        del_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        del_shortcut.activated.connect(self.delete_line)
+        move_up_shortcut = QShortcut(QKeySequence("Alt+Shift+Up"), self)
+        move_up_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        move_up_shortcut.activated.connect(lambda: self.move_line(-1))
+        move_down_shortcut = QShortcut(QKeySequence("Alt+Shift+Down"), self)
+        move_down_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        move_down_shortcut.activated.connect(lambda: self.move_line(1))
+        ext_sel_shortcut = QShortcut(QKeySequence("Ctrl+W"), self)
+        ext_sel_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        ext_sel_shortcut.activated.connect(self.extend_selection)
+        shrink_sel_shortcut = QShortcut(QKeySequence("Ctrl+Shift+W"), self)
+        shrink_sel_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        shrink_sel_shortcut.activated.connect(self.shrink_selection)
+        reformat_shortcut = QShortcut(QKeySequence("Ctrl+Alt+L"), self)
+        reformat_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        reformat_shortcut.activated.connect(self.reformat_code)
         complete_shortcut = QShortcut(QKeySequence("Ctrl+Space"), self)
         complete_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         complete_shortcut.activated.connect(lambda: self.trigger_completion(force=True))
         sig_shortcut = QShortcut(QKeySequence("Ctrl+Shift+Space"), self)
         sig_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         sig_shortcut.activated.connect(self.trigger_signature_help)
+        param_shortcut = QShortcut(QKeySequence("Ctrl+P"), self)
+        param_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        param_shortcut.activated.connect(self.trigger_signature_help)
+        quick_doc_shortcut = QShortcut(QKeySequence("Ctrl+Q"), self)
+        quick_doc_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        quick_doc_shortcut.activated.connect(self.trigger_quick_doc)
         def_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F12), self)
         def_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         def_shortcut.activated.connect(self.go_to_definition)
+        pycharm_def_shortcut = QShortcut(QKeySequence("Ctrl+B"), self)
+        pycharm_def_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        pycharm_def_shortcut.activated.connect(self.go_to_definition)
+        next_diag_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F2), self)
+        next_diag_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        next_diag_shortcut.activated.connect(lambda: self.jump_to_diagnostic(forward=True))
+        prev_diag_shortcut = QShortcut(QKeySequence("Shift+F2"), self)
+        prev_diag_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        prev_diag_shortcut.activated.connect(lambda: self.jump_to_diagnostic(forward=False))
         next_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F3), self)
         next_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         next_shortcut.activated.connect(lambda: self.find_text(self._find_bar.query.text()))
         prev_shortcut = QShortcut(QKeySequence("Shift+F3"), self)
         prev_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         prev_shortcut.activated.connect(lambda: self.find_text(self._find_bar.query.text(), backward=True))
+
+    def set_theme(self, theme: str) -> None:
+        """Apply 'dark' (PyCharm Darcula) or 'light' color scheme to editor, gutter, and popups."""
+        self._theme = "dark" if theme == "dark" else "light"
+        self._highlighter.set_theme(self._theme)
+        self._find_bar.set_theme(self._theme)
+        self._sig_popup.set_theme(self._theme)
+        if self._theme == "dark":
+            self.setStyleSheet(
+                "QPlainTextEdit { background: #1e1f22; color: #bcbec4; border: 1px solid #393b40; "
+                "border-radius: 5px; selection-background-color: #214283; selection-color: #ffffff; }"
+                "QPlainTextEdit:focus { border-color: #3574f0; }"
+            )
+            self._completer.popup().setStyleSheet(
+                "QAbstractItemView { background: #2b2d30; color: #dfe1e5; border: 1px solid #43454a; "
+                "selection-background-color: #2e436e; selection-color: #ffffff; }"
+            )
+        else:
+            self.setStyleSheet("")
+            self._completer.popup().setStyleSheet("")
+        self._highlight_current_line()
 
     def bind_lsp(
         self,
@@ -407,9 +509,10 @@ class PythonEditor(QPlainTextEdit):
             self._find_bar.move(x, vp.top() + 8)
 
     def _paint_line_numbers(self, event: QPaintEvent) -> None:
+        dark = self._theme == "dark"
         painter = QPainter(self._line_numbers)
-        painter.fillRect(event.rect(), QColor("#f0f4fa"))
-        painter.setPen(QColor("#d6dfec"))
+        painter.fillRect(event.rect(), QColor("#1e1f22" if dark else "#f0f4fa"))
+        painter.setPen(QColor("#2b2d30" if dark else "#d6dfec"))
         painter.drawLine(self._line_numbers.width() - 1, event.rect().top(),
                          self._line_numbers.width() - 1, event.rect().bottom())
 
@@ -429,7 +532,10 @@ class PythonEditor(QPlainTextEdit):
         while block.isValid() and top <= event.rect().bottom():
             if block.isVisible() and bottom >= event.rect().top():
                 is_current = block_number == current_line
-                painter.setPen(QColor("#172b46" if is_current else "#7d8da3"))
+                if dark:
+                    painter.setPen(QColor("#a1a3ab" if is_current else "#4b5059"))
+                else:
+                    painter.setPen(QColor("#172b46" if is_current else "#7d8da3"))
                 font = painter.font()
                 font.setBold(is_current)
                 painter.setFont(font)
@@ -443,7 +549,9 @@ class PythonEditor(QPlainTextEdit):
                     painter.save()
                     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
                     painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(QColor("#dc2626" if sev == 1 else "#d97706"))
+                    err_c = "#f75464" if dark else "#dc2626"
+                    warn_c = "#e0bb65" if dark else "#d97706"
+                    painter.setBrush(QColor(err_c if sev == 1 else warn_c))
                     cy = top + line_height // 2
                     painter.drawEllipse(4, cy - 3, 6, 6)
                     painter.restore()
@@ -468,6 +576,8 @@ class PythonEditor(QPlainTextEdit):
         self._completion_model.setStringList(self._project_words)
 
     def _on_cursor_moved(self) -> None:
+        if not self._navigating_selection:
+            self._selection_stack.clear()
         cursor = self.textCursor()
         self.cursor_location_changed.emit(cursor.blockNumber() + 1, cursor.positionInBlock() + 1)
         self._highlight_current_line()
@@ -509,9 +619,10 @@ class PythonEditor(QPlainTextEdit):
         return None
 
     def _highlight_current_line(self) -> None:
+        dark = self._theme == "dark"
         selections: list[QTextEdit.ExtraSelection] = []
         selection = QTextEdit.ExtraSelection()
-        selection.format.setBackground(QColor("#eef4fc"))
+        selection.format.setBackground(QColor("#26282e" if dark else "#eef4fc"))
         selection.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
         selection.cursor = self.textCursor()
         selection.cursor.clearSelection()
@@ -520,7 +631,7 @@ class PythonEditor(QPlainTextEdit):
             block = self.document().findBlockByNumber(self._error_line - 1)
             if block.isValid():
                 err_sel = QTextEdit.ExtraSelection()
-                err_sel.format.setBackground(QColor("#fde8e8"))
+                err_sel.format.setBackground(QColor("#402929" if dark else "#fde8e8"))
                 err_sel.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
                 err_sel.cursor = QTextCursor(block)
                 err_sel.cursor.clearSelection()
@@ -534,7 +645,9 @@ class PythonEditor(QPlainTextEdit):
                 end_block = start_block
             d_sel = QTextEdit.ExtraSelection()
             d_sel.format.setUnderlineStyle(QTextCharFormat.UnderlineStyle.WaveUnderline)
-            d_sel.format.setUnderlineColor(QColor("#dc2626" if diag.severity == 1 else "#d97706"))
+            err_c = "#f75464" if dark else "#dc2626"
+            warn_c = "#e0bb65" if dark else "#d97706"
+            d_sel.format.setUnderlineColor(QColor(err_c if diag.severity == 1 else warn_c))
             cur = QTextCursor(start_block)
             s_off = min(max(0, diag.col), len(start_block.text()))
             cur.setPosition(start_block.position() + s_off)
@@ -549,7 +662,7 @@ class PythonEditor(QPlainTextEdit):
         if brackets is not None:
             for pos in brackets:
                 b_sel = QTextEdit.ExtraSelection()
-                b_sel.format.setBackground(QColor("#dbeafe"))
+                b_sel.format.setBackground(QColor("#3b514d" if dark else "#dbeafe"))
                 cur = self.textCursor()
                 cur.setPosition(pos)
                 cur.setPosition(pos + 1, QTextCursor.MoveMode.KeepAnchor)
@@ -665,6 +778,214 @@ class PythonEditor(QPlainTextEdit):
                     lc.insertText("# ")
         finally:
             cursor.endEditBlock()
+
+    def _selected_block_range(self) -> tuple[int, int]:
+        cursor = self.textCursor()
+        doc = self.document()
+        start = doc.findBlock(cursor.selectionStart()).blockNumber()
+        end_pos = cursor.selectionEnd()
+        end_block = doc.findBlock(end_pos)
+        if end_pos > end_block.position() or start == end_block.blockNumber():
+            end = end_block.blockNumber()
+        else:
+            end = max(start, end_block.blockNumber() - 1)
+        return start, end
+
+    def duplicate_line(self) -> None:
+        """Duplicate the current line or selected lines (PyCharm Ctrl+D)."""
+        if self.isReadOnly():
+            return
+        cursor = self.textCursor()
+        doc = self.document()
+        if cursor.hasSelection() and "\u2029" not in cursor.selectedText():
+            text = cursor.selectedText()
+            end_pos = cursor.selectionEnd()
+            cursor.setPosition(end_pos)
+            cursor.insertText(text)
+            cursor.setPosition(end_pos)
+            cursor.setPosition(end_pos + len(text), QTextCursor.MoveMode.KeepAnchor)
+            self.setTextCursor(cursor)
+            return
+        start, end = self._selected_block_range()
+        lines = [doc.findBlockByNumber(n).text() for n in range(start, end + 1)]
+        last_block = doc.findBlockByNumber(end)
+        insert_cursor = QTextCursor(last_block)
+        insert_cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+        insert_cursor.beginEditBlock()
+        insert_cursor.insertText("\n" + "\n".join(lines))
+        insert_cursor.endEditBlock()
+        self.setTextCursor(insert_cursor)
+
+    def delete_line(self) -> None:
+        """Delete the current line or all lines intersecting the selection (PyCharm Ctrl+Y)."""
+        if self.isReadOnly():
+            return
+        doc = self.document()
+        start, end = self._selected_block_range()
+        first_block = doc.findBlockByNumber(start)
+        last_block = doc.findBlockByNumber(end)
+        cursor = QTextCursor(first_block)
+        if last_block.next().isValid():
+            cursor.setPosition(last_block.next().position(), QTextCursor.MoveMode.KeepAnchor)
+        else:
+            cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+            if first_block.previous().isValid():
+                cursor.setPosition(first_block.position() - 1)
+                cursor.setPosition(last_block.position() + len(last_block.text()), QTextCursor.MoveMode.KeepAnchor)
+        cursor.beginEditBlock()
+        cursor.removeSelectedText()
+        cursor.endEditBlock()
+        self.setTextCursor(cursor)
+
+    def move_line(self, delta: int) -> None:
+        """Move current line or selected line block up/down (PyCharm Alt+Shift+Up/Down)."""
+        if self.isReadOnly() or delta == 0:
+            return
+        doc = self.document()
+        start, end = self._selected_block_range()
+        total = doc.blockCount()
+        step = -1 if delta < 0 else 1
+        if (step < 0 and start == 0) or (step > 0 and end >= total - 1):
+            return
+        all_lines = [doc.findBlockByNumber(n).text() for n in range(total)]
+        moving = all_lines[start:end + 1]
+        del all_lines[start:end + 1]
+        new_start = start + step
+        all_lines[new_start:new_start] = moving
+        col_offset = self.textCursor().positionInBlock()
+        cursor = QTextCursor(doc)
+        cursor.beginEditBlock()
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText("\n".join(all_lines))
+        cursor.endEditBlock()
+        target_block = doc.findBlockByNumber(new_start)
+        if target_block.isValid():
+            c = QTextCursor(target_block)
+            if start == end:
+                c.movePosition(QTextCursor.MoveOperation.Right, n=min(col_offset, len(target_block.text())))
+            else:
+                end_block = doc.findBlockByNumber(new_start + len(moving) - 1)
+                if end_block.isValid():
+                    c.setPosition(end_block.position() + len(end_block.text()), QTextCursor.MoveMode.KeepAnchor)
+            self.setTextCursor(c)
+
+    def extend_selection(self) -> None:
+        """Expand selection incrementally: word -> full line -> document (PyCharm Ctrl+W)."""
+        cursor = self.textCursor()
+        cur_pair = (cursor.anchor(), cursor.position())
+        start = cursor.selectionStart()
+        end = cursor.selectionEnd()
+        doc = self.document()
+        total_len = max(0, doc.characterCount() - 1)
+        next_cursor = QTextCursor(cursor)
+        if not cursor.hasSelection():
+            next_cursor.select(QTextCursor.SelectionType.WordUnderCursor)
+        elif start > cursor.block().position() or end < cursor.block().position() + len(cursor.block().text()):
+            b = doc.findBlock(start)
+            e = doc.findBlock(end)
+            next_cursor.setPosition(b.position())
+            next_cursor.setPosition(e.position() + len(e.text()), QTextCursor.MoveMode.KeepAnchor)
+        elif start > 0 or end < total_len:
+            next_cursor.select(QTextCursor.SelectionType.Document)
+        if (next_cursor.anchor(), next_cursor.position()) != cur_pair:
+            self._selection_stack.append(cur_pair)
+            self._navigating_selection = True
+            try:
+                self.setTextCursor(next_cursor)
+            finally:
+                self._navigating_selection = False
+
+    def shrink_selection(self) -> None:
+        """Restore the previous selection from Ctrl+W history (PyCharm Ctrl+Shift+W)."""
+        if not self._selection_stack:
+            return
+        anchor, pos = self._selection_stack.pop()
+        cursor = self.textCursor()
+        cursor.setPosition(anchor)
+        cursor.setPosition(pos, QTextCursor.MoveMode.KeepAnchor)
+        self._navigating_selection = True
+        try:
+            self.setTextCursor(cursor)
+        finally:
+            self._navigating_selection = False
+
+    def reformat_code(self) -> None:
+        """Normalize trailing spaces, tabs to 4 spaces, and excess blank lines (PyCharm Ctrl+Alt+L)."""
+        if self.isReadOnly():
+            return
+        raw_lines = self.toPlainText().splitlines()
+        formatted: list[str] = []
+        blank_run = 0
+        for line in raw_lines:
+            cleaned = line.rstrip().replace("\t", "    ")
+            if not cleaned:
+                blank_run += 1
+                if blank_run <= 2:
+                    formatted.append("")
+            else:
+                blank_run = 0
+                formatted.append(cleaned)
+        while formatted and not formatted[-1]:
+            formatted.pop()
+        new_text = "\n".join(formatted) + ("\n" if formatted else "")
+        if new_text == self.toPlainText():
+            return
+        pos = self.textCursor().position()
+        cursor = self.textCursor()
+        cursor.beginEditBlock()
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText(new_text)
+        cursor.endEditBlock()
+        cursor.setPosition(min(pos, max(0, self.document().characterCount() - 1)))
+        self.setTextCursor(cursor)
+
+    def jump_to_diagnostic(self, *, forward: bool = True) -> bool:
+        """Jump to the next or previous diagnostic in this editor (PyCharm F2 / Shift+F2)."""
+        if not self._diagnostics:
+            return False
+        ordered = sorted(self._diagnostics, key=lambda d: (d.line, d.col))
+        cur = self.textCursor()
+        pos_key = (cur.blockNumber(), cur.positionInBlock())
+        target: EditorDiagnostic | None = None
+        if forward:
+            for d in ordered:
+                if (d.line, d.col) > pos_key:
+                    target = d
+                    break
+            if target is None:
+                target = ordered[0]
+        else:
+            for d in reversed(ordered):
+                if (d.line, d.col) < pos_key:
+                    target = d
+                    break
+            if target is None:
+                target = ordered[-1]
+        self.go_to_line(target.line + 1, target.col + 1)
+        g_pos = self.viewport().mapToGlobal(self.cursorRect().bottomLeft())
+        QToolTip.showText(g_pos, target.message, self)
+        return True
+
+    def trigger_quick_doc(self) -> None:
+        """Request LSP hover documentation at the current text cursor (PyCharm Ctrl+Q)."""
+        cursor = self.textCursor()
+        line_0 = cursor.blockNumber()
+        col_0 = cursor.positionInBlock()
+        g_pos = self.viewport().mapToGlobal(self.cursorRect().bottomLeft())
+        matches = [
+            d.message for d in self._diagnostics
+            if d.line <= line_0 <= d.end_line
+            and (line_0 > d.line or col_0 >= max(0, d.col - 1))
+            and (line_0 < d.end_line or col_0 <= d.end_col + 1)
+        ]
+        if matches:
+            QToolTip.showText(g_pos, "\n".join(matches), self)
+            return
+        if self._bridge is not None and self._bridge.is_ready:
+            self._last_hover_pos = g_pos
+            self._last_hover_req = self._bridge.request_hover(
+                self._lsp_location, self._lsp_entity_getter(), line_0, col_0,
+            )
 
     def _completion_prefix(self) -> str:
         cursor = self.textCursor()
@@ -881,10 +1202,12 @@ class PythonEditor(QPlainTextEdit):
                     cursor.insertText(" " * (4 - cursor.positionInBlock() % 4))
                     self.setTextCursor(cursor)
                 return
-            if modifiers in {Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier}:
+            if modifiers in {Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier, Qt.KeyboardModifier.ShiftModifier}:
                 if key in {Qt.Key.Key_Enter, Qt.Key.Key_Return}:
                     self._sig_popup.hide()
                     cursor = self.textCursor()
+                    if modifiers == Qt.KeyboardModifier.ShiftModifier:
+                        cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
                     prefix = QTextCursor(cursor)
                     prefix.setPosition(cursor.selectionStart())
                     prefix.movePosition(QTextCursor.MoveOperation.StartOfBlock, QTextCursor.MoveMode.KeepAnchor)
