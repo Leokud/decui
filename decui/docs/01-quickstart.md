@@ -2,24 +2,26 @@
 
 ## Установка
 
-Откройте корень репозитория DECUI. Для запуска из исходников нужны Python 3.12+
-и uv. Команды в этом уроке одинаковы в Bash и PowerShell.
+Установите DECUI в проект (`pip install decui` или `pip install git+https://github.com/Leokud/decui.git`),
+либо глобально для запуска из любой папки (`uv tool install decui` / `pipx install decui`).
+
+Если вы работаете из клона репозитория DECUI с Python 3.12+ и uv:
 
 ```bash
 uv sync --locked --inexact
 ```
 
-Если DECUI уже установлен в активном окружении Python 3.12+, выполняйте
-команды `decui` и `python` без префикса `uv run --locked`.
+Когда DECUI установлен в активном окружении или глобально, выполняйте команды
+`decui`, `decui-studio` и `python` без префикса `uv run --locked` — переходить
+внутрь папки проекта необязательно (можно передать путь к папке проекта аргументом).
 
 ## Карточка товара
 
-Из корня репозитория создайте учебный проект и откройте приложение.
+Создайте учебный проект и сразу запустите приложение (или откройте его в `decui studio warehouse`).
 
 ```bash
 uv run --locked decui new warehouse --template basic
-cd warehouse
-uv run --locked decui run
+uv run --locked decui run warehouse
 ```
 
 В открывшемся списке «Товары» нажмите «Новый», введите «Чай» и цену 125,50,
@@ -52,7 +54,7 @@ uv run --locked decui run
     priority = Integer("Приоритет", default=3)
 ```
 
-Перезапустите приложение из каталога `warehouse`. Откройте карточку «Чай»,
+Перезапустите приложение (`decui run warehouse` или `uv run --locked decui run warehouse`). Откройте карточку «Чай»,
 задайте приоритет 5 и сохраните. Создайте ещё один товар. В новой карточке
 начальный приоритет равен 3. DECUI добавляет столбец к существующей таблице,
 поэтому у «Чая» сохраняются прежние название и цена.
@@ -61,8 +63,8 @@ uv run --locked decui run
 через Python API.
 
 ```bash
-uv run --locked decui check
-uv run --locked decui test -q
+uv run --locked decui check warehouse
+uv run --locked decui test -q warehouse
 ```
 
 `decui check` проверяет схему в памяти. Тест из `test_app.py` создаёт свою
@@ -71,13 +73,12 @@ uv run --locked decui test -q
 
 ## Шаблон приложения заказов
 
-Из корня репозитория создайте проект с товарами, клиентами, заказами и отчётом.
+Создайте проект с товарами, клиентами, заказами и отчётом (переходить в папку необязательно).
 
 ```bash
 uv run --locked decui new my_orders --template orders
-cd my_orders
-uv run --locked decui test -q
-uv run --locked decui run
+uv run --locked decui test -q my_orders
+uv run --locked decui run my_orders
 ```
 
 Тест шаблона проводит заказ через `db.post(order)` и проверяет, что в базе

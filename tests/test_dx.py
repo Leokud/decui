@@ -345,3 +345,76 @@ def test_cli_handles_non_utf8_stdio_encoding(tmp_path):
     )
     assert missing_res.returncode == 1
     assert "не найден" in missing_res.stderr
+
+
+def test_cli_works_with_project_directory_and_module_entrypoint(tmp_path, monkeypatch):
+    import argparse
+    from decui import cli
+
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONIOENCODING": "utf-8"}
+    env.pop("PYTHONPATH", None)
+
+    ver_res = subprocess.run(
+        [sys.executable, "-m", "decui", "--version"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert ver_res.returncode == 0
+    assert ver_res.stdout.startswith("decui ")
+
+    new_res = subprocess.run(
+        [sys.executable, "-m", "decui", "new", "shop", "--template", "basic"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert new_res.returncode == 0, new_res.stdout + new_res.stderr
+
+    # Run check and test from parent directory without cd-ing into shop/
+    check_res = subprocess.run(
+        [sys.executable, "-m", "decui", "check", "shop"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert check_res.returncode == 0, check_res.stdout + check_res.stderr
+    assert "Проверка пройдена (app.py):" in check_res.stdout
+
+    test_res = subprocess.run(
+        [sys.executable, "-m", "decui", "test", "-q", "shop"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert test_res.returncode == 0, test_res.stdout + test_res.stderr
+    assert "1 passed" in test_res.stdout
+
+    called: list[tuple[list[str], str | None]] = []
+
+    def fake_call(cmd, cwd=None):
+        called.append((list(cmd), cwd))
+        return 0
+
+    monkeypatch.setattr(cli.subprocess, "call", fake_call)
+    monkeypatch.chdir(tmp_path)
+    assert cli.cmd_run(argparse.Namespace(file="shop")) == 0
+    assert called[-1][0][-1] == str((tmp_path / "shop" / "app.py").resolve())
+    assert called[-1][1] == str((tmp_path / "shop").resolve())
+
+    built: list[list[str]] = []
+    monkeypatch.setattr(cli.subprocess, "call", lambda cmd: (built.append(list(cmd)), 0)[1])
+    assert cli.cmd_build(argparse.Namespace(file="shop")) == 0
+    assert built[-1][-1] == str((tmp_path / "shop" / "app.py").resolve())
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.studio_main(["--version"])
+    assert exc_info.value.code == 0

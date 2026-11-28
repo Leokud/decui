@@ -923,8 +923,8 @@
 
         <h2>Первый запуск в DECUI Studio</h2>
         <ol>
-          <li>В клоне проекта выполните <code>uv run decui studio</code>.
-            Если DECUI уже установлен в активном окружении, выполните <code>decui studio</code>.</li>
+          <li>Установите DECUI (<code>pip install decui</code> или <code>uv tool install decui</code>) и запустите <code>decui-studio</code> (или <code>decui studio</code>).
+            В клоне репозитория выполните <code>uv run decui studio</code>.</li>
           <li>Нажмите «Открыть пример „Заказы и накладные“», затем «Запустить».
             В разделе «Склад → Заказы» откройте готовый заказ, создайте накладную на его основании и проведите её.</li>
           <li>Вернитесь в Studio. На вкладке «Объект» откройте «Накладные»,
@@ -1025,15 +1025,14 @@
         <p>Создайте справочник товаров, сохраните запись и добавьте поле в Python.
           DECUI создаст карточку, список и таблицу SQLite из одного класса.</p>
 
-        <h2>1. Создайте проект и запустите его</h2>
-        <p>Из корня репозитория DECUI выполните команды ниже. Нужны Python 3.12+ и uv.
-          Команды одинаковы в Bash и PowerShell.</p>
+        <h2>1. Установите DECUI и создайте проект</h2>
+        <p>Установите DECUI в проект (<code>pip install decui</code> или <code>uv add decui</code>) либо глобально
+          (<code>uv tool install decui</code>), чтобы запускать <code>decui</code> и <code>decui-studio</code> из любой папки без <code>cd</code>.
+          При работе из клона репозитория сначала выполните <code>uv sync --locked --inexact</code> и добавьте <code>uv run --locked</code> перед командами.</p>
         <div class="code-container" id="basic-quickstart">
           <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
-          <pre><code class="language-bash">uv sync --locked --inexact
-uv run --locked decui new warehouse --template basic
-cd warehouse
-uv run --locked decui run</code></pre>
+          <pre><code class="language-bash">decui new warehouse --template basic
+decui run warehouse</code></pre>
         </div>
         <p>В списке «Товары» нажмите «Новый», введите «Чай» и цену 125,50, затем
           сохраните карточку. Закройте окно и повторите последнюю команду.
@@ -1077,13 +1076,13 @@ if __name__ == &quot;__main__&quot;:
           приоритет 5 и сохраните. У нового товара начальный приоритет равен 3.</p>
 
         <h2>3. Проверьте проект в терминале</h2>
-        <p>Закройте окно и выполните команды из папки <code>warehouse</code>.
+        <p>Закройте окно и выполните команды, передав папку <code>warehouse</code> (или запустите без аргументов внутри самой папки).
           Первая проверит схему. Вторая запустит тест из <code>test_app.py</code>.
           Тест сохраняет и читает товар в отдельной базе в памяти.</p>
         <div class="code-container">
           <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
-          <pre><code class="language-bash">uv run --locked decui check
-uv run --locked decui test -q</code></pre>
+          <pre><code class="language-bash">decui check warehouse
+decui test -q warehouse</code></pre>
         </div>
 
         <details>
@@ -1820,12 +1819,11 @@ layout.addWidget(chart)</code></pre>
         <p>Вашим пользователям не нужен установленный Python или терминал. PyInstaller упакует всё приложение в единый исполняемый файл.</p>
 
         <h2>1. Соберите своё приложение</h2>
-        <p>В каталоге учебного проекта выполните команду ниже.
-          Она одинакова в Bash и PowerShell. CLI передаст PyInstaller путь к DECUI.
-          Для Windows собирайте на Windows.</p>
+        <p>Укажите папку проекта или точку входа (команда одинакова в Bash и PowerShell).
+          CLI передаст PyInstaller путь к DECUI. Для Windows собирайте на Windows.</p>
         <div class="code-container">
           <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
-          <pre><code class="language-bash">uv run --locked decui build app.py</code></pre>
+          <pre><code class="language-bash">decui build warehouse</code></pre>
         </div>
         <p>Исполняемый файл появится в <code>dist/app.exe</code> на Windows
           или в <code>dist/app</code> на Linux.</p>
@@ -1845,7 +1843,7 @@ layout.addWidget(chart)</code></pre>
           затем запустите приложение с прежним <code>app_id</code> или <code>db_path</code>.</p>
         <div class="code-container" id="migration-check">
           <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
-          <pre><code class="language-bash">uv run --locked decui check app.py --backup /path/to/before-update.sqlite3</code></pre>
+          <pre><code class="language-bash">decui check warehouse --backup /path/to/before-update.sqlite3</code></pre>
         </div>
         <p>При запуске с существующей базой DECUI добавляет новые таблицы и
           столбцы. В старых строках новые поля будут пустыми. Для переименования
@@ -1866,19 +1864,18 @@ layout.addWidget(chart)</code></pre>
         <p class="lead">Как писать меньше шаблонного кода, ускорить разработку и легко тестировать приложения.</p>
 
         <h2>1. Консольная утилита decui</h2>
-        <p>Из корня репозитория создайте проект с клиентами, заказами и отчётом.
+        <p>Создайте проект с клиентами, заказами и отчётом.
           Шаблон <code>orders</code> включает тест проведения заказа.
-          Команда <code>run</code> ищет <code>app.py</code>, затем <code>main.py</code>.
-          В активном окружении те же команды доступны через <code>decui</code>
-          или <code>python -m decui.cli</code>.</p>
+          Команды <code>run</code>, <code>check</code>, <code>test</code>, <code>build</code> и <code>studio</code>
+          можно запускать прямо с именем папки проекта без <code>cd</code> (внутри папки они сами найдут <code>app.py</code>, <code>main.py</code> или <code>*.decui.json</code>).
+          Те же команды доступны через <code>decui</code>, <code>decui-studio</code> или <code>python -m decui</code>.</p>
 
         <div class="code-container">
           <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
-          <pre><code class="language-bash">uv run --locked decui new my_orders --template orders
-cd my_orders
-uv run --locked decui check
-uv run --locked decui test -q
-uv run --locked decui run</code></pre>
+          <pre><code class="language-bash">decui new my_orders --template orders
+decui check my_orders
+decui test -q my_orders
+decui run my_orders</code></pre>
         </div>
 
         <p>Тест шаблона проводит заказ через <code>db.post(order)</code> и проверяет признак проведения и сумму сохранённой строки.
@@ -2727,11 +2724,10 @@ celebrate_goal_completed(message="Поздравляем! Цель успешн�
         <h2>11. Сборка в один файл (.exe) и консольный CLI</h2>
         <div class="code-container">
           <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
-          <pre><code class="language-bash">uv run --locked decui new my_orders --template orders
-cd my_orders
-uv run --locked decui check
-uv run --locked decui test -q
-uv run --locked decui run</code></pre>
+          <pre><code class="language-bash">decui new my_orders --template orders
+decui check my_orders
+decui test -q my_orders
+decui run my_orders</code></pre>
         </div>
         <p>Для краткого вывода pytest запустите <code>decui test -q test_app.py</code>.
           <code>decui check</code> указывает, в каком поле, строке документа, параметре отчёта или измерении регистра
@@ -2954,7 +2950,9 @@ class StockBalanceReport(QueryReport):
         <h2>1. Запуск, шаблоны и импорт Python</h2>
         <div class="code-container">
           <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
-          <pre><code class="language-bash">uv run --locked decui studio [app.py | project.decui.json]</code></pre>
+          <pre><code class="language-bash">decui-studio [папка_проекта | app.py | project.decui.json]
+# или из клона репозитория:
+uv run --locked decui studio [папка_проекта | app.py | project.decui.json]</code></pre>
         </div>
         <p>На стартовом экране или через кнопку <b>«Шаблоны»</b> доступны 6 готовых проектов:</p>
         <ul>

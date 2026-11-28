@@ -7,7 +7,35 @@ name = "decui"
 version = "0.3.0"
 description = "Declarative desktop ERP & business application framework for Python"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Leokud" }]
 requires-python = ">=3.12"
+keywords = [
+    "erp",
+    "desktop",
+    "gui",
+    "pyside6",
+    "qt",
+    "sqlalchemy",
+    "sqlite",
+    "metadata-driven",
+    "1c",
+    "studio",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+    "Topic :: Office/Business :: Financial :: Accounting",
+    "Environment :: X11 Applications :: Qt",
+    "Operating System :: OS Independent",
+    "Typing :: Typed",
+]
 dependencies = [
     "pyrefly>=0.45.0",
     "pyside6>=6.6.0",
@@ -16,8 +44,17 @@ dependencies = [
     "pytest>=8.0.0"
 ]
 
+[project.urls]
+Homepage = "https://github.com/Leokud/decui"
+Repository = "https://github.com/Leokud/decui"
+Documentation = "https://leokud.github.io/decui/"
+Issues = "https://github.com/Leokud/decui/issues"
+
 [project.scripts]
 decui = "decui.cli:main"
+
+[project.gui-scripts]
+decui-studio = "decui.cli:studio_main"
 
 [tool.setuptools]
 include-package-data = false
@@ -27,5 +64,4 @@ include = ["decui", "decui.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-decui = ["py.typed", "docs/*.md"]
-
+decui = ["py.typed", "docs/*.md", "ui/*.svg"]

@@ -24,7 +24,36 @@
 
 ---
 
-## Первое приложение
+## Установка и быстрый старт
+
+### В своём проекте (или глобально)
+
+Установите DECUI из GitHub (или локальной папки) в окружение проекта или глобально как CLI-инструмент:
+
+```bash
+# В проект (pip или uv):
+pip install decui
+# или напрямую из GitHub (если пакет ещё не опубликован на PyPI):
+pip install git+https://github.com/Leokud/decui.git
+# или через uv:
+uv add decui
+
+# Глобальный запуск CLI и Studio из любой папки:
+uv tool install decui        # или: pipx install decui
+```
+
+После установки `decui` и `decui-studio` работают из **любой директории** — переходить внутрь папки проекта для запуска не нужно:
+
+```bash
+decui new warehouse --template basic
+decui run warehouse          # запуск без cd warehouse
+decui studio warehouse       # открыть проект в Studio (или просто: decui-studio)
+decui check warehouse        # проверка моделей и схемы
+decui test -q warehouse      # запуск тестов проекта
+decui build warehouse        # сборка в один исполняемый файл
+```
+
+### Из исходников (клонированный репозиторий)
 
 Из корня репозитория с Python 3.12+ и uv выполните команды. Они одинаковы в
 Bash и PowerShell.
@@ -32,8 +61,7 @@ Bash и PowerShell.
 ```bash
 uv sync --locked --inexact
 uv run --locked decui new warehouse --template basic
-cd warehouse
-uv run --locked decui run
+uv run --locked decui run warehouse
 ```
 
 В открывшемся списке «Товары» нажмите «Новый», введите название и цену и
@@ -47,19 +75,23 @@ uv run --locked decui run
 и таблицу SQLite. Добавьте поле «Приоритет» по инструкции в быстром старте.
 [Пошаговый урок](decui/docs/01-quickstart.md)
 
-В каталоге `warehouse` команда `uv run --locked decui check` проверяет схему,
-а `uv run --locked decui test -q` запускает прилагаемый тест сохранения товара.
+В любой папке проекта проверьте схему и запустите тест (или передайте путь к папке прямо извне):
+
+```bash
+decui check warehouse
+decui test -q warehouse
+```
 
 ### Пример с заказами
 
-Вернитесь в корень репозитория. Шаблон `orders` добавляет клиентов, заказы,
-строки заказа, отчёт и тест проведения.
+Шаблон `orders` добавляет клиентов, заказы, строки заказа, отчёт и тест проведения.
 
 ```bash
-uv run --locked decui new my_orders --template orders
-cd my_orders
-uv run --locked decui run
+decui new my_orders --template orders
+decui run my_orders
 ```
+
+Если запускаете из клона репозитория без глобальной установки, используйте префикс `uv run --locked` перед командами `decui`.
 
 В отчёте одна выборка загружает заказы за указанные календарные дни вместе
 со строками, из которых вычисляются суммы. [Урок по отчётам](decui/docs/05-reports.md#отчёт-по-строкам-за-период)
@@ -113,13 +145,18 @@ DECUI предоставляет удобные синонимы. Вы може�
 ## DECUI Studio
 
 ```bash
-decui studio [app.py | project.decui.json]
+decui-studio [папка_проекта | app.py | project.decui.json]
+# или:
+decui studio [папка_проекта | app.py | project.decui.json]
 ```
 
 **DECUI Studio** — визуальная IDE для создания и сопровождения приложений DECUI.
-В пустом проекте нажмите «Открыть пример „Заказы и накладные“», «CRM и доставка» или «Закупки и прайс-листы»
+На стартовом экране отображаются шаблоны и **недавние проекты** в один клик.
+Нажмите «Открыть пример „Заказы и накладные“», «CRM и доставка» или «Закупки и прайс-листы»
 и затем «Запустить», либо импортируйте существующий Python-файл (`app.py`) через «Импортировать из Python (app.py)…»
-или передайте путь в CLI (`decui studio app.py`). Кнопка «Учебник» открывает пошаговое руководство в браузере.
+или передайте путь к папке/файлу в CLI (`decui-studio warehouse` / `decui studio app.py`).
+Если запустить `decui-studio` внутри папки проекта, Studio откроет его автоматически.
+Кнопка «Учебник» открывает пошаговое руководство в браузере.
 В боковой панели можно искать объекты, добавлять готовые заготовки («Добавить из заготовки»),
 дублировать объекты, менять их порядок, а при создании объекта или вводе русской подписи
 имя Python подбирается автоматически (работают отмена и повтор изменений структуры).
@@ -265,7 +302,7 @@ decui studio [app.py | project.decui.json]
 показывает вывод PyInstaller. Для Windows запускайте сборку на Windows.
 В сборку входят настройки экспортированного проекта, а временная база и
 роль предпросмотра остаются в Studio. Существующий файл сборки сохраняется.
-Из терминала запустите экспортированный файл через `decui run app.py`.
+Из терминала запустите экспортированный проект через `decui run <папка_или_app.py>` или откройте в `decui-studio <папка_или_проект>`.
 Для сборки из терминала см. [руководство по сборке](decui/docs/07-building.md).
 
 Вкладка «Объект» принимает Python-код методов класса и команд. На вкладке «Приложение» можно добавить импорты перед объектами,
@@ -357,13 +394,15 @@ class SaleOrder(Transaction):
 
 ## 🚀 CLI-утилита `decui` и эргономика (DX)
 
-Команды `decui run`, `decui check` и `decui build` ищут `app.py`, затем
-`main.py`. Другую точку входа можно указать явно, например `decui run orders.py`.
-Команды также доступны через `python -m decui.cli`.
+Команды `decui run`, `decui check`, `decui build` и `decui studio` принимают
+**папку проекта**, конкретный файл или запускаются без аргументов (в текущей папке ищутся
+`*.decui.json`, `app.py` или `main.py`).
+Команды также доступны через `python -m decui` и `python -m decui.cli`.
 Если ссылочная модель не зарегистрирована, `decui check` показывает её имя
 и путь к месту использования, например `SalesOrder.Items.product`.
-Команда `decui test` передаёт параметры pytest. Например, `decui test -q test_app.py`
-запускает тест шаблона с кратким выводом.
+Команда `decui test` передаёт параметры pytest; при передаче папки проекта (например,
+`decui test -q warehouse`) она сама добавляет папку проекта в `PYTHONPATH`.
+Также поддерживаются фильтры pytest, например `decui test -k order`.
 
 ### Ключевые возможности DX:
 - **Авто-названия полей (Auto-naming):** `name = String(required=True)` вместо дублирования `String("Name")`.
@@ -378,8 +417,8 @@ class SaleOrder(Transaction):
 
 ## 📦 Сборка в автономный .exe
 
-В активном окружении DECUI запустите `decui build app.py` из каталога
-приложения. CLI сам передаст PyInstaller путь к DECUI. Результат появится
+В активном или глобальном окружении DECUI запустите `decui build <папка_или_app.py>` (например, `decui build warehouse` или `decui build app.py`).
+CLI сам передаст PyInstaller путь к DECUI. Результат появится
 в `dist/app.exe` на Windows или `dist/app` на Linux.
 См. [руководство по сборке](decui/docs/07-building.md#сборка-своего-приложения).
 

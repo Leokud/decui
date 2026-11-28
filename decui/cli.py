@@ -262,7 +262,11 @@ _HIDDEN_IMPORTS = [
     "sqlalchemy.ext.declarative",
     "sqlalchemy.orm",
     "decui",
+    "decui.accounts",
+    "decui.csv_import",
+    "decui.diagnostics",
     "decui.fields",
+    "decui.files",
     "decui.forms",
     "decui.entity",
     "decui.registry",
@@ -270,36 +274,75 @@ _HIDDEN_IMPORTS = [
     "decui.orm",
     "decui.numbering",
     "decui.movement",
+    "decui.printing",
     "decui.sequence",
     "decui.reports",
     "decui.reminders",
+    "decui.workflow",
     "decui.app",
     "decui.cli",
     "decui.ui",
+    "decui.ui.accounts",
     "decui.ui.editors",
     "decui.ui.form",
     "decui.ui.listview",
     "decui.ui.navigation",
+    "decui.ui.python_editor",
     "decui.ui.report_view",
     "decui.ui.chart",
     "decui.ui.theme",
 ]
 
 
-def _resolve_entrypoint(file_arg: str | None) -> str | None:
-    candidates = (file_arg,) if file_arg is not None else ("app.py", "main.py")
-    for candidate in candidates:
-        if Path(candidate).is_file():
-            return candidate
-    if file_arg is not None:
-        print(f"Файл «{file_arg}» не найден. Проверьте путь к приложению.", file=sys.stderr)
-    else:
+def _resolve_entrypoint(file_arg: str | None) -> Path | None:
+    if file_arg is None:
+        for name in ("app.py", "main.py"):
+            candidate = Path(name)
+            if candidate.is_file():
+                return candidate
         print(
             "В текущем каталоге нет app.py или main.py. "
-            "Перейдите в каталог приложения или укажите путь к его Python-файлу.",
+            "Перейдите в каталог приложения или укажите путь к каталогу или Python-файлу.",
             file=sys.stderr,
         )
+        return None
+
+    target = Path(file_arg)
+    if target.is_dir():
+        for name in ("app.py", "main.py"):
+            candidate = target / name
+            if candidate.is_file():
+                return candidate
+        print(
+            f"В каталоге «{file_arg}» нет app.py или main.py. Проверьте путь к проекту.",
+            file=sys.stderr,
+        )
+        return None
+
+    if target.is_file():
+        return target
+
+    print(f"Файл или каталог «{file_arg}» не найден. Проверьте путь к приложению.", file=sys.stderr)
     return None
+
+
+def _project_pythonpath_entries(pytest_args: list[str]) -> list[str]:
+    entries: list[str] = []
+    seen: set[str] = set()
+    for raw in pytest_args:
+        if raw.startswith("-"):
+            continue
+        path_part = raw.split("::", 1)[0]
+        candidate = Path(path_part)
+        if not candidate.exists():
+            continue
+        project_dir = (candidate if candidate.is_dir() else candidate.parent).resolve()
+        if any((project_dir / marker).is_file() for marker in ("app.py", "main.py", "test_app.py")):
+            resolved = str(project_dir)
+            if resolved not in seen:
+                seen.add(resolved)
+                entries.append(resolved)
+    return entries
 
 
 def cmd_new(args: argparse.Namespace) -> int:
@@ -335,8 +378,8 @@ def cmd_new(args: argparse.Namespace) -> int:
         return 1
 
     print(f"Проект создан в каталоге «{project_dir}».")
-    print("Из этого каталога запустите приложение командой decui run или uv run decui run.")
-    print("Команда decui check проверяет схему, decui test запускает тест.")
+    print(f"Запуск: decui run {project_dir}  ·  Studio: decui studio {project_dir}")
+    print(f"Проверка: decui check {project_dir}  ·  Тест: decui test {project_dir}")
     return 0
 
 
@@ -345,8 +388,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     if target is None:
         return 1
 
+    target_path = target.resolve()
     print(f"Запускается {target}…", flush=True)
-    return subprocess.call([sys.executable, target])
+    return subprocess.call([sys.executable, str(target_path)], cwd=str(target_path.parent))
 
 
 def _reference_errors(entities: list[type[Entity]], reports: list[type]) -> list[str]:
@@ -479,7 +523,13 @@ def cmd_test(args: argparse.Namespace) -> int:
     if sys.platform != "win32" and not env.get("DISPLAY") and not env.get("WAYLAND_DISPLAY"):
         env.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-    test_args = [sys.executable, "-m", "pytest"] + (args.pytest_args or [])
+    raw_args = list(args.pytest_args or [])
+    extra_paths = _project_pythonpath_entries(raw_args)
+    if extra_paths:
+        existing_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, (*extra_paths, existing_pp)))
+
+    test_args = [sys.executable, "-m", "pytest"] + raw_args
     return subprocess.call(test_args, env=env)
 
 
@@ -510,7 +560,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     if target is None:
         return 1
 
-    build_cmd = [sys.executable, *build_arguments(Path(target))]
+    build_cmd = [sys.executable, *build_arguments(target.resolve())]
 
     print(f"Сборка исполняемого файла для {target}…")
     return subprocess.call(build_cmd)
@@ -521,6 +571,24 @@ def _configure_stdio() -> None:
         reconfigure = getattr(stream, "reconfigure", None)
         if callable(reconfigure):
             reconfigure(encoding="utf-8", errors="replace")
+
+
+def studio_main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
+    parser = argparse.ArgumentParser(
+        prog="decui-studio",
+        description="Открыть визуальный редактор DECUI Studio",
+    )
+    parser.add_argument(
+        "file",
+        nargs="?",
+        help="Необязательный путь к каталогу проекта, .decui.json или .py файлу",
+    )
+    parser.add_argument("--version", action="version", version=f"decui {VERSION}")
+    args = parser.parse_args(argv)
+    from decui.studio import run_studio
+
+    return run_studio(args.file)
 
 
 def main() -> None:
@@ -535,7 +603,7 @@ def main() -> None:
     subparsers = parser.add_subparsers(dest="command", help="Команды")
 
     p_studio = subparsers.add_parser("studio", help="Открыть визуальный редактор DECUI Studio")
-    p_studio.add_argument("file", nargs="?", help="Необязательный путь к .decui.json или .py файлу")
+    p_studio.add_argument("file", nargs="?", help="Необязательный путь к каталогу проекта, .decui.json или .py файлу")
 
     p_new = subparsers.add_parser("new", help="Создать проект DECUI")
     p_new.add_argument("name", help="Путь к каталогу нового проекта")
@@ -546,7 +614,7 @@ def main() -> None:
         help="basic — один справочник для первого запуска, orders — заказы и отчёт (по умолчанию)",
     )
 
-    entrypoint_help = "Путь к Python-файлу (по умолчанию app.py или main.py)"
+    entrypoint_help = "Путь к каталогу проекта или Python-файлу (по умолчанию app.py или main.py)"
     p_run = subparsers.add_parser("run", help="Запустить приложение")
     p_run.add_argument("file", nargs="?", help=entrypoint_help)
 

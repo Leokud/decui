@@ -59,28 +59,44 @@
 
 ## 2. Два способа старта: код и DECUI Studio
 
-### Путь A — из шаблона CLI
+### Установка
 
 ```bash
-uv sync --locked --inexact
-uv run --locked decui new my_erp --template orders
-cd my_erp
-uv run --locked decui check
-uv run --locked decui test -q
-uv run --locked decui run
+# В свой проект:
+pip install decui                                    # или: uv add decui
+pip install git+https://github.com/Leokud/decui.git  # напрямую из GitHub
+
+# Глобально, чтобы запускать decui и decui-studio из любой папки:
+uv tool install decui                                # или: pipx install decui
 ```
 
-Основные команды CLI (`decui` или `python -m decui.cli`):
+### Путь A — из шаблона CLI
+
+Переходить в папку проекта через `cd` не нужно — команды принимают путь к каталогу проекта или файлу (а если запущены внутри папки, сами находят `app.py` / `main.py`):
+
+```bash
+decui new my_erp --template orders
+decui check my_erp
+decui test -q my_erp
+decui run my_erp
+```
+
+> При работе из клона репозитория DECUI сначала выполните `uv sync --locked --inexact` и используйте префикс `uv run --locked` перед `decui`.
+
+Основные команды CLI (`decui`, `decui-studio` или `python -m decui` / `python -m decui.cli`):
 - `decui new <dir> --template basic|orders` — создаёт `app.py`, `test_app.py`, `README.md`, `.gitignore`.
-- `decui check [file] [--backup copy.sqlite3]` — проверяет импорт, ссылки, инициализацию схемы или миграцию на копии базы.
-- `decui test [pytest_args]` — запускает `pytest` (на Linux без дисплея автоматически включает `QT_QPA_PLATFORM=offscreen`).
-- `decui run [file]` — запускает приложение (`app.py` или `main.py` по умолчанию).
-- `decui build [file]` — собирает standalone-исполняемый файл через PyInstaller.
+- `decui check [dir|file] [--backup copy.sqlite3]` — проверяет импорт, ссылки, инициализацию схемы или миграцию на копии базы.
+- `decui test [pytest_args]` — запускает `pytest` (поддерживает путь к папке проекта, на Linux без дисплея автоматически включает `QT_QPA_PLATFORM=offscreen`).
+- `decui run [dir|file]` — запускает приложение (`app.py` или `main.py` по умолчанию) с рабочей директорией проекта.
+- `decui build [dir|file]` — собирает standalone-исполняемый файл через PyInstaller.
+- `decui studio [dir|file]` / `decui-studio [dir|file]` — открывает DECUI Studio (для папки открывает `*.decui.json` или `app.py`).
 
 ### Путь B — визуально в DECUI Studio
 
 ```bash
-uv run --locked decui studio
+decui-studio [папка_проекта | app.py | project.decui.json]
+# или:
+decui studio [папка_проекта | app.py | project.decui.json]
 ```
 
 В Studio можно проектировать справочники, документы (с шаблонами нумерации и `__sequence__`), табличные части, визуальные расчёты и проверки (`before_save` / `on_validate`), компоновку формы (вкладки, группы, скрытые поля, живой предпросмотр всей карточки), расширенные параметры полей (`Decimal` с валютой и точностью, множественный `Choice`, `auto_fill`, `representation_field`, `choice_filter`), регистры (с `representation_field`), движения (с выбором даты записи), отчёты (по строкам табличных частей, срез последних, фильтры, `from_record`, диаграмма `BarChart`, оформление колонок/строк и живой предпросмотр), маршруты согласования, права доступа, печатные формы, напоминания и начальные данные (включая захват из SQLite) — а также импортировать готовый `app.py`, видеть ER-схему связей с экспортом в PNG, проверять SQLite в инспекторе (CSV + SQL чтения), отменять/повторять правки структуры и собирать проект.
@@ -475,13 +491,13 @@ app = ERPApplication(
 3. Перед обновлением прогоните проверку на резервной копии:
 
 ```bash
-decui check app.py --backup /path/to/backup.sqlite3
+decui check my_erp --backup /path/to/backup.sqlite3
 ```
 
 ### Сборка дистрибутива
 
 ```bash
-decui build app.py
+decui build my_erp
 ```
 
 ---

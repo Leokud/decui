@@ -18,7 +18,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, QSignalBlocker, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QDesktopServices, QKeySequence, QTextCursor
+from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -182,6 +182,7 @@ class StudioWindow(QMainWindow):
         super().__init__()
         self.project = StudioProject()
         self.path: Path | None = None
+        self._project_dir: Path | None = None
         self.saved = repr(self.project)
         self.current: StudioEntity | None = None
         self.preview_dir: TemporaryDirectory[str] | None = None
@@ -209,6 +210,9 @@ class StudioWindow(QMainWindow):
         self.process.finished.connect(self._finished)
         self.process.errorOccurred.connect(self._process_error)
         self.setWindowTitle("DECUI Studio")
+        icon_path = Path(__file__).resolve().parent / "ui" / "studio_icon.svg"
+        if icon_path.is_file():
+            self.setWindowIcon(QIcon(str(icon_path)))
         self._theme = "dark"
         if not os.environ.get("PYTEST_CURRENT_TEST"):
             saved_theme = QSettings("DECUI", "Studio").value("ide_theme", "dark")
@@ -810,6 +814,17 @@ class StudioWindow(QMainWindow):
         new = QPushButton("Добавить свой объект")
         new.clicked.connect(self._add_entity)
         layout.addWidget(new, alignment=Qt.AlignmentFlag.AlignLeft)
+        self._welcome_recent_title = QLabel("Недавние проекты")
+        self._welcome_recent_title.setStyleSheet("font-weight: 600; margin-top: 12px;")
+        self._welcome_recent_title.setVisible(False)
+        layout.addWidget(self._welcome_recent_title)
+        self._welcome_recent_box = QWidget()
+        self._welcome_recent_layout = QVBoxLayout(self._welcome_recent_box)
+        self._welcome_recent_layout.setContentsMargins(0, 0, 0, 0)
+        self._welcome_recent_layout.setSpacing(6)
+        self._welcome_recent_box.setVisible(False)
+        layout.addWidget(self._welcome_recent_box, alignment=Qt.AlignmentFlag.AlignLeft)
+        self._refresh_recent_menu()
         layout.addStretch()
         return panel
 
@@ -1305,7 +1320,8 @@ class StudioWindow(QMainWindow):
     def import_python(self) -> None:
         if not self._confirm_changes():
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Импортировать приложение Python", "", "Python (*.py)")
+        start_dir = str(self._project_dir) if self._project_dir is not None else ""
+        path, _ = QFileDialog.getOpenFileName(self, "Импортировать приложение Python", start_dir, "Python (*.py)")
         if path:
             self._import_python_path(Path(path))
 
@@ -1322,6 +1338,7 @@ class StudioWindow(QMainWindow):
             return False
         self.project = project
         self.path = None
+        self._project_dir = path.resolve().parent
         self.saved = repr(StudioProject())
         self._load_project()
         self.tabs.setCurrentIndex(0 if self.project.entities else 1)
@@ -3818,13 +3835,14 @@ class StudioWindow(QMainWindow):
                 tmp_dir = Path(tmp)
                 self.project.export(tmp_dir)
                 repo_root = str(Path(__file__).resolve().parent.parent)
+                pythonpath = os.pathsep.join(filter(None, (repo_root, os.environ.get("PYTHONPATH"))))
                 res = subprocess.run(
                     [sys.executable, "-m", "decui.studio_runner", "capture-seeds", str(db_path)],
                     cwd=tmp_dir,
                     capture_output=True,
                     text=True,
                     timeout=15,
-                    env={**os.environ, "PYTHONPATH": repo_root, "QT_QPA_PLATFORM": "offscreen"},
+                    env={**os.environ, "PYTHONPATH": pythonpath, "QT_QPA_PLATFORM": "offscreen"},
                     check=False,
                 )
                 if res.returncode != 0:
@@ -4336,12 +4354,24 @@ class StudioWindow(QMainWindow):
         if not existing:
             empty = self._recent_menu.addAction("(нет недавних проектов)")
             empty.setEnabled(False)
-            return
-        for path in existing:
-            self._recent_menu.addAction(
-                f"{path.name} — {path.parent}",
-                lambda _checked=False, target=path: self._open_project_path(target),
-            )
+        else:
+            for path in existing:
+                self._recent_menu.addAction(
+                    f"{path.name} — {path.parent}",
+                    lambda _checked=False, target=path: self._open_project_path(target),
+                )
+        if hasattr(self, "_welcome_recent_layout") and hasattr(self, "_welcome_recent_title") and hasattr(self, "_welcome_recent_box"):
+            while self._welcome_recent_layout.count():
+                item = self._welcome_recent_layout.takeAt(0)
+                if item is not None and item.widget() is not None:
+                    item.widget().deleteLater()
+            has_recent = bool(existing)
+            self._welcome_recent_title.setVisible(has_recent)
+            self._welcome_recent_box.setVisible(has_recent)
+            for path in existing[:5]:
+                btn = QPushButton(f"{path.name} — {path.parent}")
+                btn.clicked.connect(lambda _checked=False, target=path: self._open_project_path(target))
+                self._welcome_recent_layout.addWidget(btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
     def save_project(self) -> bool:
         self._store()
@@ -4352,6 +4382,7 @@ class StudioWindow(QMainWindow):
         except OSError as exc:
             self._error(exc)
             return False
+        self._project_dir = self.path.resolve().parent
         self.saved = repr(self.project)
         self._dirty = False
         self._remember_recent(self.path)
@@ -4361,7 +4392,12 @@ class StudioWindow(QMainWindow):
 
     def save_project_as(self) -> bool:
         self._store()
-        suggested = str(self.path) if self.path is not None else f"{self.project.app_id}.decui.json"
+        if self.path is not None:
+            suggested = str(self.path)
+        elif self._project_dir is not None:
+            suggested = str(self._project_dir / f"{self.project.app_id}.decui.json")
+        else:
+            suggested = f"{self.project.app_id}.decui.json"
         path, _ = QFileDialog.getSaveFileName(self, "Сохранить проект", suggested, "DECUI Studio (*.decui.json)")
         if not path:
             return False
@@ -4382,7 +4418,7 @@ class StudioWindow(QMainWindow):
 
     def new_project(self) -> None:
         if self._confirm_changes():
-            self.project, self.path = StudioProject(), None
+            self.project, self.path, self._project_dir = StudioProject(), None, None
             self.saved = repr(self.project)
             self._load_project()
             self.tabs.setCurrentIndex(1)
@@ -4402,7 +4438,7 @@ class StudioWindow(QMainWindow):
 
     def load_template(self, project: StudioProject | None = None) -> None:
         if self._confirm_changes():
-            self.project, self.path = project or goal_template(), None
+            self.project, self.path, self._project_dir = project or goal_template(), None, None
             self.saved = repr(StudioProject())
             self._load_project()
             self.tabs.setCurrentIndex(0)
@@ -4416,6 +4452,7 @@ class StudioWindow(QMainWindow):
             self._error(exc)
             return
         self.project, self.path = project, path
+        self._project_dir = path.resolve().parent
         self.saved = repr(project)
         self._remember_recent(path)
         self._load_project()
@@ -4424,7 +4461,8 @@ class StudioWindow(QMainWindow):
     def open_project(self) -> None:
         if not self._confirm_changes():
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Открыть проект", "", "DECUI Studio (*.decui.json)")
+        start_dir = str(self._project_dir) if self._project_dir is not None else ""
+        path, _ = QFileDialog.getOpenFileName(self, "Открыть проект", start_dir, "DECUI Studio (*.decui.json)")
         if path:
             try:
                 project = StudioProject.read(Path(path))
@@ -4432,20 +4470,23 @@ class StudioWindow(QMainWindow):
                 self._error(exc)
                 return
             self.project, self.path = project, Path(path)
+            self._project_dir = self.path.resolve().parent
             self.saved = repr(project)
             self._remember_recent(self.path)
             self._load_project()
             self.statusBar().showMessage(f"Открыт проект: {self.path.name}")
 
     def _open_project_folder(self) -> None:
-        if self.path is None:
+        folder = self.path.parent if self.path is not None else self._project_dir
+        if folder is None:
             self.statusBar().showMessage("Сначала сохраните или откройте файл проекта.")
             return
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.path.parent)))
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def export(self) -> None:
         self._store()
-        directory = QFileDialog.getExistingDirectory(self, "Выберите папку для app.py")
+        start_dir = str(self.path.parent if self.path is not None else (self._project_dir or ""))
+        directory = QFileDialog.getExistingDirectory(self, "Выберите папку для app.py", start_dir)
         if directory:
             try:
                 entry = self.project.export(Path(directory))
@@ -4456,7 +4497,8 @@ class StudioWindow(QMainWindow):
 
     def export_full(self) -> None:
         self._store()
-        directory = QFileDialog.getExistingDirectory(self, "Выберите папку для полного проекта")
+        start_dir = str(self.path.parent if self.path is not None else (self._project_dir or ""))
+        directory = QFileDialog.getExistingDirectory(self, "Выберите папку для полного проекта", start_dir)
         if directory:
             try:
                 entry = self.project.export_full_project(Path(directory))
@@ -4845,15 +4887,44 @@ class StudioWindow(QMainWindow):
         super().closeEvent(event)
 
 
+def resolve_studio_target(path: Path) -> Path | None:
+    """Resolve a project file or directory to a `.decui.json` or Python entrypoint."""
+    if path.is_file():
+        return path
+    if not path.is_dir():
+        return None
+    json_files = sorted(path.glob("*.decui.json"))
+    if json_files:
+        for preferred in ("project.decui.json", f"{path.name}.decui.json"):
+            candidate = path / preferred
+            if candidate.is_file():
+                return candidate
+        return json_files[0]
+    for entry_name in ("app.py", "main.py"):
+        candidate = path / entry_name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def run_studio(initial_path: str | None = None) -> int:
-    app = QApplication(sys.argv[:1])
+    existing = QApplication.instance()
+    app = existing if isinstance(existing, QApplication) else QApplication(sys.argv[:1])
+    icon_path = Path(__file__).resolve().parent / "ui" / "studio_icon.svg"
+    if icon_path.is_file():
+        app.setWindowIcon(QIcon(str(icon_path)))
     window = StudioWindow()
+    target: Path | None = None
     if initial_path:
-        target = Path(initial_path)
-        if target.is_file():
-            if target.suffix == ".py":
-                window._import_python_path(target)
-            else:
-                window._open_project_path(target)
+        target = resolve_studio_target(Path(initial_path))
+        if target is None:
+            window.statusBar().showMessage(f"Проект не найден по пути: {initial_path}")
+    else:
+        target = resolve_studio_target(Path.cwd())
+    if target is not None:
+        if target.suffix == ".py":
+            window._import_python_path(target)
+        else:
+            window._open_project_path(target)
     window.show()
     return app.exec()

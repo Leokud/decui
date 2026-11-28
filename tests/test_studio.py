@@ -2319,3 +2319,38 @@ def test_studio_overview_diagram_sql_inspector_undo_redo_and_cleanup(tmp_path, m
     window.saved = repr(window.project)
     window.close()
 
+
+def test_resolve_studio_target_and_import_dir(tmp_path):
+    from decui.studio import StudioWindow, resolve_studio_target
+
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    assert resolve_studio_target(empty_dir) is None
+
+    py_dir = tmp_path / "py_proj"
+    py_dir.mkdir()
+    app_file = py_dir / "app.py"
+    app_file.write_text(
+        "from decui import MasterData, String, master_data\n\n"
+        "@master_data\n"
+        "class Item(MasterData):\n"
+        "    name = String('Наименование')\n",
+        encoding="utf-8",
+    )
+    assert resolve_studio_target(py_dir) == app_file
+    assert resolve_studio_target(app_file) == app_file
+
+    json_file = py_dir / "py_proj.decui.json"
+    json_file.write_text("{}", encoding="utf-8")
+    assert resolve_studio_target(py_dir) == json_file
+
+    proj_json = py_dir / "project.decui.json"
+    proj_json.write_text("{}", encoding="utf-8")
+    assert resolve_studio_target(py_dir) == proj_json
+
+    window = StudioWindow()
+    assert window._import_python_path(app_file) is True
+    assert window._project_dir == py_dir.resolve()
+    window.saved = repr(window.project)
+    window.close()
+

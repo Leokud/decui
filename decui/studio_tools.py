@@ -1633,6 +1633,7 @@ class ReportPreviewDialog(QDialog):
                     "params": {} if initial else self._collect_params(),
                 }
                 repo_root = str(Path(__file__).resolve().parent.parent)
+                pythonpath = os.pathsep.join(filter(None, (repo_root, os.environ.get("PYTHONPATH"))))
                 res = subprocess.run(
                     [sys.executable, "-m", "decui.studio_runner", "report-preview"],
                     cwd=tmp_dir,
@@ -1640,7 +1641,7 @@ class ReportPreviewDialog(QDialog):
                     capture_output=True,
                     text=True,
                     timeout=15,
-                    env={**os.environ, "PYTHONPATH": repo_root, "QT_QPA_PLATFORM": "offscreen"},
+                    env={**os.environ, "PYTHONPATH": pythonpath, "QT_QPA_PLATFORM": "offscreen"},
                     check=False,
                 )
                 if res.returncode != 0:
