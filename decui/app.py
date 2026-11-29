@@ -8,7 +8,7 @@ import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from PySide6.QtCore import QStandardPaths, Qt
+from PySide6.QtCore import QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -110,12 +110,16 @@ class ERPApplication:
             except Exception as exc:
                 _show_error(self._main_window, "Ошибка начального заполнения", exc)
                 self._startup_ok = False
+        self._db.notification_handler = self._notify
         if self._startup_ok and (not local_accounts or (self.account is not None and self.account.role == "admin")):
             self._data_menu = QMenu("Данные", self._main_window)
             self._main_window.menuBar().addMenu(self._data_menu)
             self._data_menu.addAction("Сохранить резервную копию", self._save_backup)
         if self._startup_ok and start is not None:
             self._main_window._on_navigate(start)
+
+    def _notify(self, message: str) -> None:
+        QTimer.singleShot(0, self._main_window, lambda: self._main_window.statusBar().showMessage(message, 10000))
 
     def _save_backup(self) -> None:
         if not self._main_window._confirm_leave_active_form():

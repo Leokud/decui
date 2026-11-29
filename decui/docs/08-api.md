@@ -117,6 +117,19 @@ db.can_edit_field(Class, "price")          # Проверить право из�
 передайте `include_table_parts=True` в `db.list()` или `db.filter()`. По
 умолчанию эти методы загружают только шапки.
 
+Из `before_save(db)` можно вызвать
+`db.ensure_parent_date(self, "project", "deadline", "deadline", no_later=True)`.
+Метод сравнивает даты дочерней и связанной записей. Укажите `no_later=False`
+для проверки «не раньше» и `message="…"` для собственного сообщения.
+
+Studio генерирует `__parent_rollups__` на дочернем классе. Например,
+`ParentRollup("project", "progress", "percent", "status", "done")` вычисляет
+процент дочерних записей со статусом `done`. Для суммы используйте `"sum"`
+с именем числового поля, для счётчика — `"count"`. На родительском классе
+перечислите целевые числовые поля в `__derived_fields__`. Для процента можно
+добавить `notification="…"`. DECUI передаст сообщение в
+`db.notification_handler` после сохранения при переходе к 100 %.
+
 `db.filter()` принимает точные значения и операторы в именах аргументов.
 Доступны `__eq`, `__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__in`,
 `__contains`, `__icontains`, `__literal_contains`, `__isnull`, `__between`

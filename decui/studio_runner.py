@@ -120,13 +120,17 @@ def run_report_preview(payload: dict[str, Any]) -> dict[str, Any]:
 
 def capture_seeds(db_path: str) -> list[dict[str, Any]]:
     sys.path.insert(0, str(Path.cwd()))
-    importlib.import_module("app")
+    app = importlib.import_module("app")
     staged = Path.cwd() / "capture_staged.sqlite3"
     stage_decui_backup(Path(db_path), staged)
 
     set_current_account(Account("studio_capture", "admin"))
     try:
-        db = Database(str(staged))
+        db = Database(
+            str(staged), column_renames=getattr(app, "_DECUI_COLUMN_RENAMES", None),
+            table_part_renames=getattr(app, "_DECUI_TABLE_PART_RENAMES", None),
+        )
+        db._check_ready()
         entities = get_all_entities()
         key_map: dict[tuple[str, int], str] = {}
         records_by_cls: list[tuple[type, list[Any]]] = []
@@ -145,7 +149,7 @@ def capture_seeds(db_path: str) -> list[dict[str, Any]]:
                 target_cls = field.resolve_target()
                 return key_map.get((target_cls.__name__, value))
             if isinstance(value, datetime.datetime):
-                return value.isoformat(timespec="minutes")
+                return value.isoformat()
             if isinstance(value, datetime.date):
                 return value.isoformat()
             if isinstance(value, datetime.time):
@@ -194,6 +198,7 @@ def capture_seeds(db_path: str) -> list[dict[str, Any]]:
                     "tables": tables,
                     "post": bool(cls._meta.is_document and item._data.get("posted")),
                 })
+        seeds.sort(key=lambda entry: (entry["post"], entry["values"].get("date", "")))
         return seeds
     finally:
         set_current_account(None)

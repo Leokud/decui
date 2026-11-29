@@ -444,7 +444,7 @@ def test_offline_docs_and_describe(tmp_path, monkeypatch, capsys):
         capture_output=True, text=True, timeout=20, check=True,
     )
     assert describe.stdout == project.describe()
-    description = tmp_path / "Пояснительная записка.txt"
+    description = tmp_path / "Пояснительная записка.md"
     subprocess.run(
         [sys.executable, "-m", "decui", "describe", str(tmp_path), "-o", str(description)],
         capture_output=True, text=True, timeout=20, check=True,
@@ -454,17 +454,24 @@ def test_offline_docs_and_describe(tmp_path, monkeypatch, capsys):
         [sys.executable, "-m", "decui", "describe", str(entry)],
         capture_output=True, text=True, timeout=20, check=True,
     )
-    for name in ("Табличная часть", "\nРегистры\n", "\nОтчёты\n", "\nРоли\n", "Stock"):
+    for name in ("#### Табличная часть", "\n## Регистры\n", "\n## Отчёты\n", "\n## Роли\n", "`Stock`"):
         assert name in python_description.stdout
-    assert not any(line.startswith("#") or "`" in line for line in python_description.stdout.splitlines())
+    assert python_description.stdout.startswith("# ")
 
 
 def test_check_warns_about_main_guard_app_id_and_posting(tmp_path):
     path = tmp_path / "app.py"
     path.write_text(
-        "from decui import Document, document, ERPApplication as App\n\n"
+        "from decui import Catalog, Document, Ref, catalog, document, tab_part, ERPApplication as App\n\n"
+        "@catalog\n"
+        "class Customer(Catalog):\n"
+        "    pass\n\n"
         "@document\n"
         "class Delivery(Document):\n"
+        "    customer = Ref(Customer)\n"
+        "    @tab_part\n"
+        "    class Items:\n"
+        "        customer = Ref(Customer)\n"
         "    def get_movements(self):\n"
         "        return []\n\n"
         "def main():\n"
@@ -478,3 +485,5 @@ def test_check_warns_about_main_guard_app_id_and_posting(tmp_path):
     assert 'if __name__ == "__main__":' in result.stderr
     assert "укажите app_id" in result.stderr
     assert "Delivery формирует движения без явной команды проведения" in result.stderr
+    assert "Delivery.customer: укажите representation_field" in result.stderr
+    assert "Delivery.Items.customer: укажите representation_field" in result.stderr

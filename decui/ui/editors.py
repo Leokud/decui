@@ -484,6 +484,8 @@ def _date_editor(field: DateField, parent: QWidget | None = None) -> QDateEdit:
     w = QDateEdit(parent)
     w.setCalendarPopup(True)
     w.setDisplayFormat("dd.MM.yyyy")
+    if (cal := w.calendarWidget()) is not None:
+        cal.setFirstDayOfWeek(Qt.DayOfWeek.Monday)
     w.setReadOnly(field.read_only)
     return w
 
@@ -494,6 +496,8 @@ def _datetime_editor(
     w = QDateTimeEdit(parent)
     w.setCalendarPopup(True)
     w.setDisplayFormat("dd.MM.yyyy HH:mm")
+    if (cal := w.calendarWidget()) is not None:
+        cal.setFirstDayOfWeek(Qt.DayOfWeek.Monday)
     w.setReadOnly(field.read_only)
     return w
 

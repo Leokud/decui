@@ -91,7 +91,7 @@ def test_studio_document_with_table_part_roundtrips_through_sqlite(tmp_path):
     QTimer.singleShot(0, fill_dialog)
     window._edit_table_part(None)
     selected = window.table_part.currentText()
-    assert selected == "Товары накладной"
+    assert selected == "Товары накладной (Items)"
     window._field_list().extend([
         StudioField("product", "Товар", kind="Ref", required=True, target="Product"),
         StudioField("quantity", "Количество", kind="Integer", required=True, default="1"),
@@ -288,7 +288,7 @@ def test_studio_register_report_editor_exports_dated_grouped_balances(tmp_path):
         name, title = dialog.findChildren(QLineEdit)
         name.setText("BalancesByWarehouse")
         title.setText("Остатки по складам")
-        source, sort, ref = dialog.findChildren(QComboBox)
+        source, _, sort, ref = dialog.findChildren(QComboBox)
         source.setCurrentIndex(source.findData("register:Stock"))
         sort.setCurrentIndex(sort.findData("-quantity"))
         ref.setCurrentIndex(ref.findData("product"))
@@ -1080,18 +1080,24 @@ def test_studio_welcome_opens_example_and_local_guide(monkeypatch, tmp_path):
     assert window.project.title == "Заказы и накладные"
     assert window.editor.isVisible()
     assert not window.welcome.isVisible()
-    description = tmp_path / "Описание проекта.txt"
+    description = tmp_path / "README.md"
 
     def accept_export(dialog):
-        assert dialog.defaultSuffix() == "txt"
+        assert dialog.defaultSuffix() == "md"
         assert Path(dialog.selectedFiles()[0]).name == description.name
         dialog.selectFile(str(description))
         return 1
 
     monkeypatch.setattr(QFileDialog, "exec", accept_export)
-    next(action for action in window.findChildren(QAction) if action.text() == "Экспорт описания (.txt)").trigger()
+    next(button for button in window.overview.findChildren(QPushButton)
+         if button.text() == "Экспорт описания (README.md)").click()
     assert description.read_text(encoding="utf-8") == window.project.describe()
     window.saved = repr(window.project)
+    window.new_project()
+    first_app_id = window.project.app_id
+    window.new_project()
+    assert window.project.app_id != first_app_id
+    assert window.project.app_id == window.app_id.text()
     window.close()
 
 
@@ -2169,6 +2175,12 @@ def test_studio_report_chart_row_styles_latest_only_and_live_preview(tmp_path):
     # Live isolated ReportPreviewDialog on in-memory seed data
     preview = ReportPreviewDialog(window, window.project, "PurchasesBySupplier", None)
     assert preview.table.rowCount() >= 2
+    styled = [
+        preview.table.item(row, 0) for row in range(preview.table.rowCount())
+        if preview.table.item(row, 0).font().strikeOut()
+    ]
+    assert len(styled) == 2
+    assert all(item.foreground().color().name() == "#dcfce7" and item.font().bold() for item in styled)
     assert not preview.chart.isHidden()
     assert preview.chart._title == "Итоги закупок"
     preview.close()
@@ -2178,8 +2190,8 @@ def test_studio_report_chart_row_styles_latest_only_and_live_preview(tmp_path):
     window.close()
 
 
-def test_studio_import_python_and_capture_seeds_roundtrip(tmp_path):
-    from PySide6.QtWidgets import QApplication
+def test_studio_import_python_and_capture_seeds_roundtrip(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication, QInputDialog
     from decui.studio import StudioWindow
     from decui.studio_import import import_python_project
     from decui.studio_project import purchase_prices_template
@@ -2229,6 +2241,15 @@ def test_studio_import_python_and_capture_seeds_roundtrip(tmp_path):
     assert window._capture_seeds_from_path(db_file)
     assert len(window.project.initial_data) == initial_count + 6
     assert any(s.tables.get("Items") for s in window.project.initial_data if s.entity == "PurchaseOrder")
+    assert window._capture_seeds_from_path(db_file)
+    assert len(window.project.initial_data) == initial_count + 12
+    appended = window.project.initial_data[-6:]
+    keys = {seed.key for seed in appended}
+    assert next(seed for seed in appended if seed.entity == "PurchaseOrder").values["supplier"] in keys
+    window._preview_data_path = db_file
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *_args, **_kwargs: ("Заменить весь начальный набор", True))
+    window._capture_seeds_from_preview()
+    assert len(window.project.initial_data) == 6
     window.saved = repr(window.project)
     window.close()
 
@@ -2678,7 +2699,6 @@ def test_studio_ui_polish_entity_cards_theme_sync_status_pills_and_rule_editing(
         app.processEvents()
 
 
-
 def test_visual_business_rules_and_offline_description(tmp_path):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication, QDialogButtonBox
@@ -2714,11 +2734,12 @@ def test_visual_business_rules_and_offline_description(tmp_path):
     path = tmp_path / "project.decui.json"
     project.write(path)
     project = StudioProject.read(path)
-    assert "\nРоли\n" in project.describe()
+    assert "\n## Роли\n" in project.describe()
     assert "Табличная часть" in project.describe()
     entry = project.export_full_project(tmp_path / "export")
-    assert project.describe() == (entry.parent / "Описание проекта.txt").read_text(encoding="utf-8")
-    assert "Описание проекта.txt" in (entry.parent / "README.md").read_text(encoding="utf-8")
+    readme = (entry.parent / "README.md").read_text(encoding="utf-8")
+    assert readme.startswith(project.describe())
+    assert "decui build" in readme
     source = entry.read_text(encoding="utf-8")
     assert f"app_id={project.app_id!r}" in source
     assert "first_run=_seed_initial_data" in source
@@ -2895,8 +2916,10 @@ def test_studio_bugfixes_import_roundtrip_and_project_integrity():
     project.rename_field_references(order, "", "doc_date", "issued_on")
     assert order.movements[0].period_field == "issued_on"
     assert order.validations[0].target == "issued_on"
+    order.fields[0].name = "target_goal"
     project.rename_field_references(order, "", "goal", "target_goal")
     assert order.validations[0].other == "target_goal.limit_date"
+    goal.fields[1].name = "due_date"
     project.rename_field_references(goal, "", "limit_date", "due_date")
     assert order.validations[0].other == "target_goal.due_date"
     project.rename_field_references(order, "", "amount", "total_amount")
@@ -2986,7 +3009,7 @@ def test_studio_bugfixes_ui_icons_editor_diagram_commands_and_renames():
         # ER diagram click navigates cleanly to register
         window.overview.refresh(window.project)
         diagram = window.overview.diagram
-        reg_card = next(c for c in diagram._cards if c[5] == "Регистры")
+        reg_card = next(c for c in diagram._boxes if c[5] == "Регистры")
         center = QPointF(reg_card[0].center())
         evt = QMouseEvent(
             QMouseEvent.Type.MouseButtonPress,
@@ -3001,7 +3024,7 @@ def test_studio_bugfixes_ui_icons_editor_diagram_commands_and_renames():
         # ReportAdvancedDialog refreshes field pickers when switching table_part
         sales_inv = next(e for e in window.project.entities if e.name == "SalesInvoice")
         inv_report = StudioReport("InvReport", "Накладные", "SalesInvoice", ["number"])
-        rep_dlg = ReportAdvancedDialog(window, inv_report, sales_inv, window.project)
+        rep_dlg = ReportAdvancedDialog(window, inv_report, window.project, "entity", sales_inv.name, ["number"])
         assert rep_dlg.table_part.count() >= 2
         rep_dlg.table_part.setCurrentIndex(1)
         assert any(rep_dlg.chart_value.itemData(i) == "quantity" for i in range(rep_dlg.chart_value.count()))
@@ -3042,3 +3065,472 @@ def test_studio_bugfixes_ui_icons_editor_diagram_commands_and_renames():
         window.close()
         app.processEvents()
 
+
+def test_visual_parent_rules_save_move_delete_and_notify(tmp_path):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QComboBox, QDialogButtonBox, QLineEdit
+
+    from decui.studio_import import import_python_project
+    from decui.studio_project import StudioEntity, StudioField
+    from decui.studio_tools import CalculationsValidationsDialog
+
+    qt = QApplication.instance() or QApplication([])
+    goal = StudioEntity("Goal", "Цели", fields=[
+        StudioField("deadline", "Срок цели", "Date"),
+        StudioField("total", "Сумма", "Decimal", required=True),
+        StudioField("count", "Количество", "Integer"),
+        StudioField("progress", "Прогресс", "Decimal"),
+    ])
+    category = StudioEntity("Category", "Категории", fields=[StudioField("name", "Название")])
+    task = StudioEntity("Task", "Задачи", fields=[
+        StudioField("goal", "Цель", "Ref", target="Goal"),
+        StudioField("due", "Срок задачи", "DateTime"),
+        StudioField("amount", "Стоимость", "Decimal"),
+        StudioField("status", "Статус", "Choice", choices="open: В работе, done: Готово", multi=False),
+        StudioField("category", "Категория", "Ref", target="Category", cascade=True),
+    ])
+    project = StudioProject(entities=[goal, task, category])
+    editor = CalculationsValidationsDialog(None, task, project)
+
+    def accept_date():
+        modal = qt.activeModalWidget()
+        modal.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+
+    def set_rollup(target, operation):
+        def accept_rollup():
+            modal = qt.activeModalWidget()
+            _, target_box, operation_box, _, status_box = modal.findChildren(QComboBox)
+            target_box.setCurrentIndex(target_box.findData(target))
+            operation_box.setCurrentIndex(operation_box.findData(operation))
+            if operation == "percent":
+                status_box.setCurrentIndex(status_box.findData("done"))
+                modal.findChild(QLineEdit).setText("Цель достигнута")
+            modal.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+
+        QTimer.singleShot(0, accept_rollup)
+        editor._open_calc_dialog("parent_rollup")
+
+    QTimer.singleShot(0, accept_date)
+    editor._open_val_dialog("parent_date")
+    for target, operation in (("total", "sum"), ("count", "count"), ("progress", "percent")):
+        set_rollup(target, operation)
+    task.validations = editor.result_validations
+    task.calculations = editor.result_calculations
+    path = tmp_path / "goals.decui.json"
+    project.write(path)
+    project = StudioProject.read(path)
+    goal, task, _ = project.entities
+    goal.fields[0].name = "ends"
+    project.rename_field_references(goal, "", "deadline", "ends")
+    task.fields[0].name = "parent"
+    project.rename_field_references(task, "", "goal", "parent")
+    entry = project.export(tmp_path)
+    imported, _ = import_python_project(entry.read_text(encoding="utf-8"))
+    imported_task = next(entity for entity in imported.entities if entity.name == "Task")
+    assert imported_task.validations == task.validations
+    assert [calc.operator for calc in imported_task.calculations] == ["sum", "count", "percent"]
+
+    program = """
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import text
+from app import Category, Goal, Task
+from decui import Database
+
+db = Database.memory()
+notifications = []
+db.notification_handler = notifications.append
+goal = db.save(Goal(ends='2026-11-28'), validate=True)
+other = db.save(Goal(ends='2026-11-29'))
+assert (goal.total, goal.count, goal.progress) == (0, 0, 0)
+with pytest.raises(ValueError, match='не может быть позже'):
+    db.save(Task(parent=goal.id, due='2026-11-29T00:00:00'))
+first = db.save(Task(parent=goal.id, due='2026-11-28T23:59:59', amount='2.35', status='done'))
+second = db.save(Task(parent=goal.id, due='2026-11-27T15:00:00', amount='4.80', status='open'))
+assert notifications == ['Цель достигнута']
+assert (db.get(Goal, goal.id).count, db.get(Goal, goal.id).progress) == (2, 50)
+db.save(goal)
+assert goal.total == Decimal('7.15')
+assert Goal._meta.fields['total'].read_only
+
+with pytest.raises(RuntimeError):
+    with db.transaction():
+        second.status = 'done'
+        db.save(second)
+        assert db.get(Goal, goal.id).progress == 100
+        raise RuntimeError('rollback')
+assert notifications == ['Цель достигнута']
+assert db.get(Task, second.id).status == 'open'
+assert db.get(Goal, goal.id).progress == 50
+
+first.parent = other.id
+db.save(first)
+assert (db.get(Goal, goal.id).count, db.get(Goal, goal.id).total) == (1, Decimal('4.80'))
+assert db.get(Goal, other.id).progress == 100
+assert notifications == ['Цель достигнута', 'Цель достигнута']
+db.save(first)
+assert len(notifications) == 2
+db.delete_by_id(Task, first.id)
+assert (db.get(Goal, other.id).count, db.get(Goal, other.id).total, db.get(Goal, other.id).progress) == (0, 0, 0)
+
+category = db.save(Category(name='Информатика'))
+db.seed([Task(parent=other.id, status='done'), Task(parent=other.id, status='open', category=category.id)])
+assert db.get(Goal, other.id).progress == 50
+assert len(notifications) == 2
+db.delete(category)
+assert db.get(Goal, other.id).progress == 100
+assert len(notifications) == 3
+
+legacy = Database('legacy.sqlite3')
+old_goal = legacy.save(Goal())
+legacy.save(Task(parent=old_goal.id, status='done', amount='8.45'))
+with legacy.session() as session:
+    session.execute(text("DELETE FROM _erp_config WHERE key = 'parent_rollups'"))
+    session.execute(text('UPDATE goal SET count=0, total=0, progress=0'))
+fresh = Database('legacy.sqlite3').get(Goal, old_goal.id)
+assert (fresh.count, fresh.total, fresh.progress) == (1, Decimal('8.45'), 100)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", program], cwd=entry.parent,
+        capture_output=True, text=True, timeout=15, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_studio_recent_projects_single_ini_entry(tmp_path, monkeypatch):
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication, QPushButton
+
+    from decui.studio import StudioWindow
+
+    app = QApplication.instance() or QApplication([])
+    conf_path = tmp_path / "Studio.conf"
+    first = tmp_path / "first.decui.json"
+    second = tmp_path / "second.decui.json"
+    StudioProject(title="First").write(first)
+    StudioProject(title="Second").write(second)
+
+    # Simulate Qt INI format storing a single recent project as a plain string
+    seed_settings = QSettings(str(conf_path), QSettings.Format.IniFormat)
+    seed_settings.setValue("recent_projects", str(first.resolve()))
+    seed_settings.sync()
+
+    window = StudioWindow()
+    try:
+        monkeypatch.setattr(
+            window,
+            "_recent_settings",
+            lambda: QSettings(str(conf_path), QSettings.Format.IniFormat),
+        )
+        window._refresh_recent_menu()
+
+        menu_texts = [action.text() for action in window._recent_menu.actions()]
+        assert any(first.name in text for text in menu_texts)
+        assert not window._welcome_recent_title.isHidden()
+        welcome_buttons = window._welcome_recent_box.findChildren(QPushButton)
+        assert [btn.text() for btn in welcome_buttons] == [f"{first.name} — {first.resolve().parent}"]
+
+        window._remember_recent(second)
+        menu_texts = [action.text() for action in window._recent_menu.actions()]
+        assert any(second.name in text for text in menu_texts)
+        assert any(first.name in text for text in menu_texts)
+    finally:
+        window.saved = repr(window.project)
+        window._dirty = False
+        window.close()
+        app.processEvents()
+
+
+def test_studio_dual_naming_and_new_item_identifier_validation():
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtWidgets import QApplication, QComboBox, QDialogButtonBox, QLineEdit, QListWidget, QMessageBox
+
+    from decui.studio import StudioWindow
+    from decui.studio_project import invoice_template
+
+    app = QApplication.instance() or QApplication([])
+    window = StudioWindow()
+    try:
+        window.project = invoice_template()
+        window._load_project()
+
+        # start_target and report_list show both user label/title and Python name
+        start_texts = [window.start_target.itemText(i) for i in range(window.start_target.count())]
+        assert any("Товары (Product)" in text for text in start_texts)
+        rep0 = window.project.reports[0]
+        assert any(f"({rep0.name}" in text for text in [window.report_list.item(i).text() for i in range(window.report_list.count())])
+
+        # Live sync of entity list card metadata on label/name edits
+        window.entities.setCurrentRow(0)
+        window.name.setText("CatalogItem")
+        meta = window.entities.currentItem().data(Qt.ItemDataRole.UserRole + 1)
+        assert meta[0] == "CatalogItem"
+        window.name.setText("Product")
+
+        # Creating a new field rejects invalid Python identifier before saving
+        warnings: list[str] = []
+
+        def reject_invalid_field():
+            dialog = app.activeModalWidget()
+            assert dialog is not None
+            edits = dialog.findChildren(QLineEdit)
+            edits[0].setText("Цена закупки")
+            edits[1].setText("123bad")
+            # Check Ref target combo shows both user and Python names
+            combos = dialog.findChildren(QComboBox)
+            target_combo = next(box for box in combos if box.findData("Product") >= 0)
+            assert target_combo.itemText(target_combo.findData("Product")) == "Товары (Product)"
+
+            def close_warning():
+                warn = app.activeModalWidget()
+                if isinstance(warn, QMessageBox):
+                    warnings.append(warn.text())
+                    warn.accept()
+                dialog.reject()
+
+            QTimer.singleShot(0, close_warning)
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+
+        QTimer.singleShot(0, reject_invalid_field)
+        window._field_dialog(None)
+        assert warnings and "имя Python" in warnings[0]
+        assert all(f.name != "123bad" for f in window.current.fields)
+
+        # Report dialog shows both user and Python names for source, table part, and columns
+        seen_report_ui: dict[str, list[str]] = {}
+
+        def inspect_report_dialog():
+            dialog = app.activeModalWidget()
+            assert dialog is not None
+            combos = dialog.findChildren(QComboBox)
+            source_combo = next(box for box in combos if box.findData("entity:Invoice") >= 0)
+            seen_report_ui["source"] = [source_combo.itemText(i) for i in range(source_combo.count())]
+            source_combo.setCurrentIndex(source_combo.findData("entity:Invoice"))
+            lists = dialog.findChildren(QListWidget)
+            seen_report_ui["columns"] = [lists[0].item(i).text() for i in range(lists[0].count())]
+            dialog.reject()
+
+        QTimer.singleShot(0, inspect_report_dialog)
+        window._edit_report(-1)
+        assert any("Накладные (Invoice)" in text for text in seen_report_ui["source"])
+        assert any("Дата (date)" in text for text in seen_report_ui["columns"])
+    finally:
+        window.saved = repr(window.project)
+        window._dirty = False
+        window.close()
+        app.processEvents()
+
+
+def test_temporal_field_types_and_calendar_popups(tmp_path):
+    from PySide6.QtCore import QDate, QDateTime, QTime, QTimer
+    from PySide6.QtWidgets import QApplication, QComboBox, QDateEdit, QDateTimeEdit, QDialogButtonBox, QLineEdit, QPushButton, QTimeEdit
+
+    from decui.fields import DateField, DateTimeField, TimeField
+    from decui.studio import StudioWindow, _OptionalSeedDateTimeWidget
+    from decui.studio_import import import_python_project
+    from decui.studio_project import StudioEntity, StudioField, StudioRegister, StudioRegisterMember, StudioSeed
+    from decui.ui.editors import create_editor
+
+    app = QApplication.instance() or QApplication([])
+
+    # Framework editors have calendarPopup enabled for Date and DateTime
+    date_ed = create_editor(DateField("Дата"))
+    dt_ed = create_editor(DateTimeField("Момент"))
+    time_ed = create_editor(TimeField("Время"))
+    assert isinstance(date_ed, QDateEdit) and date_ed.calendarPopup()
+    assert isinstance(dt_ed, QDateTimeEdit) and dt_ed.calendarPopup()
+    assert isinstance(time_ed, QTimeEdit)
+
+    # Register dimensions support date, datetime, and time
+    reg = StudioRegister(
+        "ScheduleLog",
+        "Сведения",
+        members=[
+            StudioRegisterMember("day", "День", "Измерение", "Дата"),
+            StudioRegisterMember("moment", "Момент", "Измерение", "Дата и время"),
+            StudioRegisterMember("slot", "Время", "Измерение", "Время"),
+            StudioRegisterMember("note", "Заметка", "Ресурс", "Строка"),
+        ],
+    )
+    project = StudioProject(
+        entities=[
+            StudioEntity(
+                "Event",
+                "События",
+                fields=[
+                    StudioField("title", "Название", required=True),
+                    StudioField("day", "День", "Date"),
+                    StudioField("starts_at", "Начало", "DateTime"),
+                    StudioField("at_time", "Время", "Time"),
+                ],
+            )
+        ],
+        registers=[reg],
+        initial_data=[
+            StudioSeed("ev_1", "Event", {"title": "Встреча", "day": "2026-11-29", "starts_at": "2026-11-29T14:30", "at_time": "14:30"})
+        ],
+    )
+    src = project.source()
+    imported, _ = import_python_project(src)
+    assert [m.value_type for m in imported.registers[0].members[:3]] == ["Дата", "Дата и время", "Время"]
+
+    window = StudioWindow()
+    try:
+        window.project = project
+        window._load_project()
+        window.entities.setCurrentRow(0)
+
+        # Field dialog shows clear Russian labels for Date / DateTime / Time and opens calendar picker
+        seen_kinds: list[str] = []
+
+        def inspect_field_dialog():
+            dialog = app.activeModalWidget()
+            assert dialog is not None
+            combos = dialog.findChildren(QComboBox)
+            kind_box = next(box for box in combos if box.findData("DateTime") >= 0)
+            seen_kinds.extend(kind_box.itemText(i) for i in range(kind_box.count()))
+            kind_box.setCurrentIndex(kind_box.findData("DateTime"))
+            pick_btn = next(btn for btn in dialog.findChildren(QPushButton) if btn.text() == "Календарь…")
+            assert not pick_btn.isHidden()
+
+            def accept_picker():
+                picker = app.activeModalWidget()
+                assert picker is not None
+                dt_widget = picker.findChild(QDateTimeEdit)
+                assert dt_widget is not None and dt_widget.calendarPopup()
+                dt_widget.setDateTime(QDateTime(QDate(2026, 12, 1), QTime(10, 15)))
+                picker.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+                dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+
+            QTimer.singleShot(0, accept_picker)
+            pick_btn.click()
+
+        QTimer.singleShot(0, inspect_field_dialog)
+        window._field_dialog(2)
+        assert any("Только дата" in text for text in seen_kinds)
+        assert any("Дата и время" in text for text in seen_kinds)
+        assert any("Только время" in text for text in seen_kinds)
+        assert window.current.fields[2].default == "2026-12-01T10:15"
+
+        # Seed dialog uses calendar-enabled temporal editors
+        seen_seed_widgets: list[tuple[type, bool]] = []
+
+        def inspect_seed_dialog():
+            dialog = app.activeModalWidget()
+            assert dialog is not None
+            wrappers = dialog.findChildren(_OptionalSeedDateTimeWidget)
+            assert len(wrappers) == 3
+            for w in wrappers:
+                cal = w.editor.calendarPopup() if hasattr(w.editor, "calendarPopup") else False
+                seen_seed_widgets.append((type(w.editor), cal))
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+
+        QTimer.singleShot(0, inspect_seed_dialog)
+        window._edit_seed(0)
+        assert seen_seed_widgets == [(QDateEdit, True), (QDateTimeEdit, True), (QTimeEdit, False)]
+    finally:
+        window.saved = repr(window.project)
+        window._dirty = False
+        window.close()
+        app.processEvents()
+
+
+def test_initial_data_orders_income_before_expense_movements(tmp_path):
+    import importlib.util
+
+    from decui import Database, get_balance
+    from decui.studio_project import (
+        StudioEntity,
+        StudioField,
+        StudioMovement,
+        StudioProject,
+        StudioRegister,
+        StudioRegisterMember,
+        StudioSeed,
+        StudioValidation,
+    )
+
+    project = StudioProject(
+        title="Склад ремонта",
+        app_id="repair_stock",
+        entities=[
+            StudioEntity(
+                name="Part",
+                label="Детали",
+                kind="Справочник",
+                fields=[StudioField("name", "Название", required=True)],
+            ),
+            StudioEntity(
+                name="SupplyReceipt",
+                label="Поступления",
+                kind="Документ",
+                fields=[
+                    StudioField("part", "Деталь", kind="Ref", target="Part", required=True),
+                    StudioField("qty", "Количество", kind="Integer", required=True),
+                ],
+                movements=[
+                    StudioMovement(
+                        register="Stock",
+                        income=True,
+                        mapping={"part": "header:part", "qty": "header:qty"},
+                    ),
+                ],
+            ),
+            StudioEntity(
+                name="RepairOrder",
+                label="Заказ-наряды",
+                kind="Документ",
+                fields=[
+                    StudioField("part", "Деталь", kind="Ref", target="Part", required=True),
+                    StudioField("qty", "Количество", kind="Integer", required=True),
+                ],
+                movements=[
+                    StudioMovement(
+                        register="Stock",
+                        income=False,
+                        mapping={"part": "header:part", "qty": "header:qty"},
+                    ),
+                ],
+                validations=[
+                    StudioValidation(
+                        kind="balance",
+                        register="Stock",
+                        resource="qty",
+                        message="Недостаточно деталей на складе",
+                    ),
+                ],
+            ),
+        ],
+        registers=[
+            StudioRegister(
+                name="Stock",
+                kind="Накопление",
+                members=[
+                    StudioRegisterMember("part", "Деталь", "Измерение", "Ссылка", target="Part"),
+                    StudioRegisterMember("qty", "Количество", "Ресурс", "Целое"),
+                ],
+            ),
+        ],
+        initial_data=[
+            StudioSeed("repair_1", "RepairOrder", {"part": "part_1", "qty": "3"}, post=True),
+            StudioSeed("part_1", "Part", {"name": "Фильтр"}),
+            StudioSeed("supply_1", "SupplyReceipt", {"part": "part_1", "qty": "5"}, post=True),
+        ],
+    )
+
+    source = project.source()
+    seed_source = source[source.index("def _seed_initial_data"):]
+    assert seed_source.index("SupplyReceipt") < seed_source.index("RepairOrder")
+
+    project.export(tmp_path)
+    spec = importlib.util.spec_from_file_location("repair_stock_app", tmp_path / "app.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    db = Database.memory()
+    assert db.initialize(module._seed_initial_data)
+    part = db.filter(module.Part, name="Фильтр")[0]
+    rows = get_balance(db, module.Stock, part=part.id)
+    assert rows[0]["qty"] == 2

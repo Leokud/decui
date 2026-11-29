@@ -12,6 +12,7 @@ from .entity import (
     Lookup,
     MasterData,
     Metadata,
+    ParentRollup,
     TablePart,
     Transaction,
     child_table,
@@ -172,6 +173,7 @@ __all__ = [
     # Entity base classes & metadata
     "Entity",
     "Metadata",
+    "ParentRollup",
     "Catalog",
     "MasterData",
     "Lookup",

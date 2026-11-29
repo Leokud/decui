@@ -89,7 +89,10 @@ class GoalStage(Catalog):
     __list_order__ = "deadline"
 
     name: StringField = String("Название", required=True)
-    goal: RefField = Ref(FutureGoal, "Цель", required=True, on_delete="CASCADE", related_list="Этапы цели")
+    goal: RefField = Ref(
+        FutureGoal, "Цель", required=True, on_delete="CASCADE", related_list="Этапы цели",
+        representation_field="name",
+    )
     description: StringField = String("Описание", multiline=True)
     deadline: DateTimeField = DateTime("Срок выполнения", required=True, default=tomorrow)
     is_completed: BooleanField = Boolean("Выполнено", default=False)
@@ -112,8 +115,10 @@ class GoalStage(Catalog):
         parent = db.get(FutureGoal, self.goal)
         if parent is None:
             raise ValueError("Выберите существующую цель.")
-        if self.deadline > parent.deadline:
-            raise ValueError("Срок задачи не может быть позже срока цели.")
+        db.ensure_parent_date(
+            self, "goal", "deadline", "deadline", no_later=True,
+            message="Срок задачи не может быть позже срока цели.",
+        )
 
         previous = db.get(GoalStage, self.id) if self.id is not None else None
         others = [stage for stage in db.filter(GoalStage, goal=self.goal, order_by="position")

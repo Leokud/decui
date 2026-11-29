@@ -8,7 +8,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Callable, TypeVar
@@ -70,7 +70,9 @@ from .sequence import current_role
 from .workflow import WorkflowEvent
 
 if TYPE_CHECKING:
-    from .entity import Document, Entity
+    from .entity import Document, Entity, ParentRollup
+
+type _CompletionNotice = tuple[type[Entity], int, str, str]
 
 T = TypeVar("T")
 TEntity = TypeVar("TEntity", bound="Entity")
@@ -263,7 +265,8 @@ class Database:
         self._register_models: dict[type, type] = {}
         self._table_names: dict[type, str] = {}
         self._tp_table_names: dict[tuple[type, str], str] = {}
-        self._write_state: ContextVar[tuple[Session, list[Callable[[], None]]] | None] = (
+        self.notification_handler: Callable[[str], None] | None = None
+        self._write_state: ContextVar[tuple[Session, list[Callable[[], None]], list[_CompletionNotice]] | None] = (
             ContextVar("write_state", default=None)
         )
         try:
@@ -279,6 +282,7 @@ class Database:
             self._auto_upgrade(column_renames or {}, table_part_renames or {})
             self._base.metadata.create_all(self._engine)
             self._save_schema_hash()
+            self._backfill_parent_rollups()
             self._ready = True
         except SQLAlchemyError as exc:
             self._last_error = str(_translate_sql_error("инициализации базы данных", exc))
@@ -774,8 +778,9 @@ class Database:
     def _write_transaction(self) -> Iterator[Session]:
         state = self._write_state.get()
         if state is not None:
-            sess, restore = state
+            sess, restore, notifications = state
             start = len(restore)
+            first_notification = len(notifications)
             try:
                 with sess.begin_nested():
                     yield sess
@@ -783,23 +788,38 @@ class Database:
                 for undo in reversed(restore[start:]):
                     undo()
                 del restore[start:]
+                del notifications[first_notification:]
                 raise
             return
 
         restore: list[Callable[[], None]] = []
+        notifications: list[_CompletionNotice] = []
+        messages: list[str] = []
         try:
             with self.session() as sess:
                 # Start the transaction before hook reads and SQLite savepoints.
                 sess.connection().exec_driver_sql("BEGIN IMMEDIATE")
-                token = self._write_state.set((sess, restore))
+                token = self._write_state.set((sess, restore, notifications))
                 try:
                     yield sess
+                    for target, parent_id, field, message in dict.fromkeys(notifications):
+                        model = self._get_entity_model(target)
+                        assert model is not None
+                        parent = sess.get(model, parent_id)
+                        if parent is not None and getattr(parent, field) == 100:
+                            messages.append(message)
                 finally:
                     self._write_state.reset(token)
         except BaseException:
             for undo in reversed(restore):
                 undo()
             raise
+        if self.notification_handler is not None:
+            for message in messages:
+                try:
+                    self.notification_handler(message)
+                except Exception:
+                    logger.exception("Не удалось показать уведомление.")
 
     # ------------------------------------------------------------------
     # CRUD
@@ -1092,6 +1112,130 @@ class Database:
             if query.first() is not None:
                 raise ValueError(message or f"Интервал уже занят. Проверьте «{fields[key].display_name}» и выберите другое время.")
 
+    def ensure_parent_date(
+        self, entity: Entity, link: str, child_date: str, parent_date: str, *,
+        no_later: bool, message: str = "",
+    ) -> None:
+        """Validate a linked date, comparing calendar days if either field is Date."""
+        field = entity._meta.fields[link]
+        assert isinstance(field, RefField)
+        parent_id = _coerce_to_db(field, entity._data.get(link))
+        value = _coerce_to_db(entity._meta.fields[child_date], entity._data.get(child_date))
+        if parent_id is None or value is None:
+            return
+        parent = field.resolve_target()
+        model = self._get_entity_model(parent)
+        if model is None:
+            raise ValueError(f"Модель «{parent._meta.verbose_name}» недоступна.")
+        with self.session() as sess:
+            other = sess.scalar(select(getattr(model, parent_date)).where(model.id == parent_id))
+        if other is None:
+            raise ValueError(f"Заполните дату в связанной записи «{field.display_name}».")
+        if isinstance(value, datetime.datetime) != isinstance(other, datetime.datetime):
+            value = value.date() if isinstance(value, datetime.datetime) else value
+            other = other.date() if isinstance(other, datetime.datetime) else other
+        elif isinstance(value, datetime.datetime) and isinstance(other, datetime.datetime):
+            # SQLite stores DateTime fields without an offset.
+            value, other = value.replace(tzinfo=None), other.replace(tzinfo=None)
+        if (no_later and value > other) or (not no_later and value < other):
+            direction = "позже" if no_later else "раньше"
+            label = entity._meta.fields[child_date].display_name
+            remote = parent._meta.fields[parent_date].display_name
+            raise ValueError(message or f"«{label}» не может быть {direction} поля «{remote}» в связанной записи.")
+
+    def _refresh_parent_rollup(
+        self, sess: Session, child: type[Entity], rule: ParentRollup, parent_ids: set[int] | None = None,
+    ) -> None:
+        if parent_ids is not None and not parent_ids:
+            return
+        ref = child._meta.fields[rule.link]
+        assert isinstance(ref, RefField)
+        target = ref.resolve_target()
+        parent_model = self._get_entity_model(target)
+        child_model = self._get_entity_model(child)
+        if parent_model is None or child_model is None:
+            raise ValueError(f"Связанные модели «{child._meta.verbose_name}» и «{target._meta.verbose_name}» недоступны.")
+
+        link = getattr(child_model, rule.link)
+        count = func.count(child_model.id)
+        aggregates = [count]
+        if rule.operation == "sum":
+            aggregates = [func.sum(getattr(child_model, rule.source))]
+        elif rule.operation == "percent":
+            status = getattr(child_model, rule.source)
+            aggregates.append(count.filter(status == rule.completed))
+        totals = select(link, *aggregates).where(link.is_not(None)).group_by(link)
+        parents = select(parent_model)
+        if parent_ids is not None:
+            totals = totals.where(link.in_(parent_ids))
+            parents = parents.where(parent_model.id.in_(parent_ids))
+        values = {row[0]: row[1:] for row in sess.execute(totals)}
+        target_field = target._meta.fields[rule.target]
+        state = self._write_state.get()
+        assert state is not None
+        for parent in sess.scalars(parents):
+            totals_for_parent = values.get(parent.id)
+            value = (totals_for_parent[0] or 0) if totals_for_parent else 0
+            if rule.operation == "percent" and totals_for_parent:
+                total, completed = totals_for_parent
+                scale = target_field.scale if isinstance(target_field, DecimalField) else 0
+                value = (Decimal(100 * completed) / total).quantize(Decimal(1).scaleb(-scale), rounding=ROUND_DOWN)
+            if (
+                self.notification_handler is not None and rule.notification
+                and rule.operation == "percent" and value == 100 and getattr(parent, rule.target) != 100
+                and rule.target not in self.masked_fields(target)
+                and self._visible_query(sess, target, parent_model).filter_by(id=parent.id).first() is not None
+            ):
+                state[2].append((target, parent.id, rule.target, rule.notification))
+            setattr(parent, rule.target, target_field.to_python(value))
+
+    def _backfill_parent_rollups(self) -> None:
+        rules = {
+            cls: cls.__parent_rollups__
+            for cls in sorted(get_all_entities(), key=lambda entity: entity.__name__)
+            if cls.__parent_rollups__
+        }
+        if not rules:
+            return
+        signature = repr((self._schema_hash(), [(cls.__name__, values) for cls, values in rules.items()]))
+        with self._write_transaction() as sess:
+            config = sa_text("SELECT value FROM _erp_config WHERE key = 'parent_rollups'")
+            if sess.scalar(config) == signature:
+                return
+            for child, child_rules in rules.items():
+                for rule in child_rules:
+                    self._refresh_parent_rollup(sess, child, rule)
+            sess.execute(
+                sa_text("INSERT OR REPLACE INTO _erp_config (key, value) VALUES ('parent_rollups', :signature)"),
+                {"signature": signature},
+            )
+
+    def _update_parent_rollups(self, sess: Session, entity: Entity, model: Any, previous: dict[str, Any]) -> None:
+        for rule in entity.__parent_rollups__:
+            ids = {previous.get(rule.link), getattr(model, rule.link)} - {None}
+            self._refresh_parent_rollup(sess, type(entity), rule, ids)
+
+    @staticmethod
+    def _cascade_rollup_sources(entity_class: type[Entity]) -> set[type[Entity]]:
+        entities = get_all_entities()
+        sources = {item for item in entities if item.__parent_rollups__}
+        if not sources:
+            return set()
+        children: dict[type[Entity], set[type[Entity]]] = {}
+        for child in entities:
+            for field in child._meta.fields.values():
+                if isinstance(field, RefField) and field.on_delete == "CASCADE":
+                    parent = field.resolve_target()
+                    children.setdefault(parent, set()).add(child)
+        affected: set[type[Entity]] = set()
+        pending = list(children.get(entity_class, ()))
+        while pending:
+            child = pending.pop()
+            if child not in affected:
+                affected.add(child)
+                pending.extend(children.get(child, ()))
+        return sources & affected
+
     def _register_query(self, sess: Session, model: Any, *, write: bool = False) -> Any:
         query = sess.query(model)
         for entity_class in get_all_entities():
@@ -1235,6 +1379,9 @@ class Database:
                         if entity.__owner_field__:
                             raise PermissionError("Запись недоступна для текущего пользователя.")
                         raise ValueError(f"{type(entity).__name__} id={entity._id} not found")
+                previous_links = {} if creating else {
+                    rule.link: getattr(model, rule.link) for rule in entity.__parent_rollups__
+                }
                 if _approval_only:
                     account = current_account()
                     if (
@@ -1251,9 +1398,12 @@ class Database:
                         raise PermissionError("Войдите в приложение, чтобы сохранить запись.")
                     saved_owner = account.login if creating else getattr(model, owner)
                     entity._data[owner] = saved_owner
+                derived = {name: (0 if creating else getattr(model, name)) for name in entity.__derived_fields__}
+                entity._data.update(derived)
                 if not _approval_only:
                     self._check_field_changes(entity, model, sess, creating=creating)
                 entity.before_save(self)
+                entity._data.update(derived)
                 if owner is not None:
                     entity._data[owner] = saved_owner
                 if entity._meta.is_document and not _approval_only:
@@ -1315,6 +1465,7 @@ class Database:
                     ))
                 sess.flush()
                 entity.after_save(self)
+                self._update_parent_rollups(sess, entity, model, previous_links)
         except SQLAlchemyError as exc:
             raise _translate_sql_error("сохранении", exc) from exc
         masked = self.masked_fields(type(entity))
@@ -1665,6 +1816,10 @@ class Database:
                     sess.delete(model)
                     sess.flush()
                     entity.after_delete(self)
+                    self._update_parent_rollups(sess, entity, model, {})
+                    for child in self._cascade_rollup_sources(type(entity)):
+                        for rule in child.__parent_rollups__:
+                            self._refresh_parent_rollup(sess, child, rule)
         except SQLAlchemyError as exc:
             raise _translate_sql_error("удалении", exc) from exc
 

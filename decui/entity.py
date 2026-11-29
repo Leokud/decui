@@ -4,6 +4,7 @@ import copy
 import datetime as _dt
 import inspect
 from collections.abc import Iterator
+from dataclasses import dataclass
 from types import UnionType
 from typing import (
     TYPE_CHECKING,
@@ -492,6 +493,18 @@ class EntityMeta(type):
         RefField,
     ),
 )
+@dataclass(frozen=True)
+class ParentRollup:
+    """Maintain a derived field on a parent when a linked record changes."""
+
+    link: str
+    target: str
+    operation: str
+    source: str = ""
+    completed: bool | str = True
+    notification: str = ""
+
+
 class Entity(metaclass=EntityMeta):
     """Base class for all entities."""
 
@@ -518,6 +531,8 @@ class Entity(metaclass=EntityMeta):
     __primary_key__: ClassVar[str] = "id"
     __workflow__: ClassVar[Workflow | None] = None
     __owner_field__: ClassVar[str | None] = None
+    __parent_rollups__: ClassVar[tuple[ParentRollup, ...]] = ()
+    __derived_fields__: ClassVar[tuple[str, ...]] = ()
     __print_form__: ClassVar[PrintForm | None] = None
     __form__: ClassVar[Form | type[EntityForm] | None] = None
     __form_class__: ClassVar[type[EntityForm] | None] = None

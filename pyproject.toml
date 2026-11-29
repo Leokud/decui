@@ -64,4 +64,10 @@ include = ["decui", "decui.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-decui = ["py.typed", "docs/*.md", "docs/index.html", "ui/*.svg"]
+decui = [
+    "py.typed",
+    # Local tutorial and guides opened by decui docs and Studio.
+    "docs/index.html",
+    "docs/*.md",
+    "ui/*.svg",
+]

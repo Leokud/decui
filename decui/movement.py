@@ -492,7 +492,8 @@ def ensure_movement_balances(
             rows = _get_balance(db, register, None, None, filters, visible_only=False)
             available = rows[0][resource] if rows else 0
             if available + change < 0:
-                raise ValueError(message or f"Недостаточно остатков «{label}». Уменьшите расход или оформите приход.")
+                raise ValueError(message or f"Недостаточно остатков «{label}»: требуется {-change}. "
+                                 "Уменьшите расход или оформите приход.")
 
 
 # Universal alias for get_balance

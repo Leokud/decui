@@ -708,6 +708,8 @@ class PythonEditor(QPlainTextEdit):
         cursor = self.textCursor()
         if cursor.hasSelection() and cursor.selectedText().casefold() == query.casefold():
             cursor.insertText(replacement)
+            self.find_text(query)
+            return True
         return self.find_text(query)
 
     def replace_all(self, query: str, replacement: str) -> int:

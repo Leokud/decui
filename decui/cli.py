@@ -56,6 +56,11 @@ def cmd_doctor() -> int:
     ):
         try:
             importlib.import_module(module)
+            if package == "pyrefly":
+                subprocess.run(
+                    [sys.executable, "-m", module, "--version"], check=True,
+                    capture_output=True, text=True, timeout=15,
+                )
             print(f"{package} {version(package)}", flush=True)
         except Exception as exc:
             unavailable.add(package)
@@ -80,7 +85,8 @@ def cmd_doctor() -> int:
     if unavailable & {"PyInstaller", "PySide6", "SQLAlchemy"}:
         print("Пробная сборка: установите недостающие зависимости.")
     else:
-        print("Пробная сборка PyInstaller во временной папке…", flush=True)
+        platform_name = ".exe для Windows" if sys.platform == "win32" else f"исполняемый файл для {sys.platform}"
+        print(f"Пробная сборка PyInstaller во временной папке ({platform_name})…", flush=True)
         try:
             with TemporaryDirectory(prefix="decui-doctor-") as temporary:
                 root = Path(temporary)
@@ -206,12 +212,12 @@ class SalesOrder(Transaction):
     __section__ = "Продажи"
     __numbering__ = {{"prefix": "SO", "field": "number", "pattern": "{{prefix}}-{{year}}-{{seq:05d}}"}}
 
-    customer = Ref(Customer, "Клиент", required=True)
+    customer = Ref(Customer, "Клиент", required=True, representation_field="name")
     comment: str = String("Комментарий", multiline=True)
 
     @line_items
     class Items:
-        product = Ref(Product, "Товар", required=True)
+        product = Ref(Product, "Товар", required=True, representation_field="name")
         quantity: int = Integer("Количество", default=1, min_value=1)
         price: Decimal = D("Цена", scale=2, default=Decimal("0.00"))
         amount: Decimal = D("Сумма", scale=2, read_only=True, default=Decimal("0.00"))
@@ -488,6 +494,11 @@ def _reference_errors(entities: list[type[Entity]], reports: list[type]) -> list
     errors: list[str] = []
 
     def check(path: str, reference: RefField | RefParam | RefDimension) -> None:
+        if isinstance(reference, RefField) and not reference.representation_field:
+            print(
+                f"Предупреждение: {path}: укажите representation_field для понятного отображения ссылки.",
+                file=sys.stderr,
+            )
         try:
             target = reference.resolve_target()
         except KeyError:
@@ -679,21 +690,21 @@ def _describe_python(target: Path) -> str:
         _load_project(target)
 
     roles = set(_ROLES)
-    lines = [title, "", "Сущности"]
+    lines = [f"# {title}", "", "## Сущности"]
     for cls in get_all_entities():
         meta = cls._meta
         kind = "Документ" if meta.is_document else "Справочник"
-        lines.extend(("", f"{meta.verbose_name} ({meta.name}) — {kind}"))
+        lines.extend(("", f"### {meta.verbose_name} (`{meta.name}`) — {kind}"))
         for part_name, fields in [(None, meta.fields), *((p.verbose_name, p.fields) for p in meta.table_parts.values())]:
             lines.append("")
             if part_name is not None:
-                lines.extend((f"Табличная часть «{part_name}»", ""))
+                lines.extend((f"#### Табличная часть «{part_name}»", ""))
             for name, field in fields.items():
                 type_name = type(field).__name__.removesuffix("Field")
                 if isinstance(field, RefField):
                     type_name += f" → {getattr(field.target, '__name__', field.target)}"
                 required = ", обязательное" if field.required else ""
-                lines.append(f"  • {name} — {field.display_name} ({type_name}{required})")
+                lines.append(f"- `{name}` — {field.display_name} ({type_name}{required})")
         for rules in (cls.__permissions__, cls.__command_roles__, cls.__field_read_roles__, cls.__field_write_roles__):
             for allowed in (rules or {}).values():
                 roles.update(allowed)
@@ -701,26 +712,26 @@ def _describe_python(target: Path) -> str:
             for transition in cls.__workflow__.transitions:
                 roles.update(transition.roles or ())
 
-    lines.extend(("", "Регистры", ""))
+    lines.extend(("", "## Регистры", ""))
     for register in get_all_registers():
         meta = register._register_meta
         kind = "Накопление" if meta.register_type == "accumulation" else "Сведения"
         dims = ", ".join(meta.dimensions) or "нет"
         resources = ", ".join(meta.resources)
-        lines.append(f"  • {meta.name} — {kind}. Измерения — {dims}. Ресурсы — {resources}.")
-    lines.extend(("", "Отчёты", ""))
+        lines.append(f"- `{meta.name}` — {kind}. Измерения — {dims}. Ресурсы — {resources}.")
+    lines.extend(("", "## Отчёты", ""))
     for cls in get_all_reports():
         meta = cls._report_meta
         columns = ", ".join(column.title for column in cls.columns)
         params = ", ".join(meta.params)
         details = (f" Колонки — {columns}." if columns else "") + (f" Параметры — {params}." if params else "")
-        lines.append(f"  • {meta.title} ({meta.name}).{details}")
+        lines.append(f"- {meta.title} (`{meta.name}`).{details}")
     if any(
         item.arg == "local_accounts" and isinstance(item.value, ast.Constant) and item.value.value is True
         for call in calls for item in call.keywords
     ):
         roles.add("admin")
-    lines.extend(("", "Роли", "", *(f"  • {role}" for role in sorted(roles))))
+    lines.extend(("", "## Роли", "", *(f"- `{role}`" for role in sorted(roles))))
     if not roles:
         lines.append("Роли не настроены.")
     return "\n".join(lines) + "\n"
@@ -871,9 +882,9 @@ def main() -> None:
     p_build.add_argument("file", nargs="?", help=entrypoint_help)
     subparsers.add_parser("docs", help="Открыть локальную справку")
     subparsers.add_parser("doctor", help="Проверить окружение, SQLite и сборку PyInstaller")
-    p_describe = subparsers.add_parser("describe", help="Подготовить текстовое описание проекта")
+    p_describe = subparsers.add_parser("describe", help="Подготовить Markdown-описание проекта")
     p_describe.add_argument("file", nargs="?", help="Путь к каталогу проекта, .decui.json или Python-файлу")
-    p_describe.add_argument("-o", "--output", type=Path, help="Сохранить описание в новый файл .txt (UTF-8)")
+    p_describe.add_argument("-o", "--output", type=Path, help="Сохранить описание в новый файл Markdown (UTF-8)")
 
     argv = sys.argv[1:]
     if argv[:1] == ["test"] and argv[1:] not in (["-h"], ["--help"]):

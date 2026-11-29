@@ -6,10 +6,9 @@
 
 ```python
 from decui import (
-    Catalog, Column, Database, Document, ERPApplication, Integer,
-    Movement, Ref, RefDimension, Report, Resource, String,
-    accumulation, catalog, command, document, get_balance, get_latest,
-    information, report, set_record, tab_part,
+    Catalog, Column, Database, Document, ERPApplication, Integer, Movement,
+    Ref, RefDimension, Report, Resource, String, accumulation, catalog,
+    command, document, get_balance, get_latest, information, report, set_record, tab_part,
 )
 
 
@@ -37,7 +36,7 @@ class Receipt(Document):
 
     @tab_part
     class Items:
-        product = Ref(Product, "Товар", required=True)
+        product = Ref(Product, "Товар", required=True, representation_field="name")
         qty = Integer("Количество", min_value=1, default=1)
 
     @command("Провести")
@@ -67,10 +66,7 @@ if __name__ == "__main__":
     raise SystemExit(ERPApplication(title="Склад", app_id="warehouse", start=Product).run())
 ```
 
-- `db.post(receipt)` записывает движения, `db.unpost(receipt)` отменяет их.
-  В расходе передавайте положительное количество и `is_income=False`.
-- Для регистра сведений используйте `set_record(db, Prices, {"product": id}, {"price": 120})`
-  и `get_latest(db, Prices, product=id)`.
-- `decui check` проверяет схему, `decui describe -o description.txt` сохраняет описание,
-  `decui build` собирает приложение.
-  `decui doctor` проверяет окружение и сборку. `decui docs` или F1 в Studio открывает учебник.
+- `db.post(receipt)` пишет движения, `db.unpost(receipt)` отменяет их. Для расхода задайте `is_income=False`.
+- Регистр сведений заполняет `set_record(db, Prices, {"product": id}, {"price": 120})`. Чтение на дату — `get_latest(db, Prices, on_date=day, product=id)`.
+- `decui check` проверяет схему, `decui describe -o README.md` сохраняет архитектуру, `decui build` собирает приложение.
+- `decui doctor` проверяет окружение и сборку. `decui docs` или F1 в Studio открывает учебник.

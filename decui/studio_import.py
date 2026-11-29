@@ -8,6 +8,7 @@ import textwrap
 from pathlib import Path
 
 from decui.studio_project import (
+    StudioCalculation,
     StudioEntity,
     StudioField,
     StudioFormConfig,
@@ -20,6 +21,7 @@ from decui.studio_project import (
     StudioReport,
     StudioTablePart,
     StudioTransition,
+    StudioValidation,
     StudioWorkflow,
     identifier,
 )
@@ -116,6 +118,56 @@ def _safe_eval(node: ast.AST, env: dict[str, object]) -> object | None:
         return _const_eval(node, env)
     except (ValueError, TypeError, SyntaxError):
         return None
+
+
+def _parse_parent_rollups(node: ast.expr, env: dict[str, object]) -> list[StudioCalculation] | None:
+    if not isinstance(node, (ast.List, ast.Tuple)):
+        return None
+    result: list[StudioCalculation] = []
+    names = ("link", "target", "operation", "source", "completed", "notification")
+    for item in node.elts:
+        if not isinstance(item, ast.Call) or _call_name(item.func) != "ParentRollup" or len(item.args) > len(names):
+            return None
+        values = {name: _safe_eval(arg, env) for name, arg in zip(names, item.args)}
+        values.update({kw.arg: _safe_eval(kw.value, env) for kw in item.keywords})
+        link, target, operation = (values.get(name) for name in names[:3])
+        if not isinstance(link, str) or not isinstance(target, str) or not isinstance(operation, str):
+            return None
+        completed = values.get("completed", True)
+        result.append(StudioCalculation(
+            kind="parent_rollup", parent_ref=link, target=target, operator=operation,
+            left=str(values.get("source", "")),
+            status_value=str(completed).lower() if isinstance(completed, bool) else str(completed),
+            notification=str(values.get("notification", "")),
+        ))
+    return result
+
+
+def _parse_parent_date_rules(method: ast.FunctionDef) -> list[StudioValidation] | None:
+    if method.name != "before_save" or [arg.arg for arg in method.args.args] != ["self", "db"]:
+        return None
+    result: list[StudioValidation] = []
+    for statement in method.body:
+        if (
+            not isinstance(statement, ast.Expr) or not isinstance(call := statement.value, ast.Call)
+            or ast.unparse(call.func) != "db.ensure_parent_date"
+            or len(call.args) != 4 or not isinstance(call.args[0], ast.Name) or call.args[0].id != "self"
+            or any(not isinstance(arg, ast.Constant) for arg in call.args[1:])
+            or any(kw.arg not in {"no_later", "message"} or not isinstance(kw.value, ast.Constant)
+                   for kw in call.keywords)
+        ):
+            return None
+        link, child, parent = (_safe_eval(arg, {}) for arg in call.args[1:])
+        options = {kw.arg: _safe_eval(kw.value, {}) for kw in call.keywords}
+        no_later, message = options.get("no_later"), options.get("message", "")
+        if not (isinstance(link, str) and isinstance(child, str) and isinstance(parent, str)
+                and isinstance(no_later, bool) and isinstance(message, str)):
+            return None
+        result.append(StudioValidation(
+            kind="parent_date", target=child, column=link, operator="<=" if no_later else ">=",
+            other=parent, message=message,
+        ))
+    return result
 
 
 def _default_to_studio(kind: str, node: ast.AST | None, env: dict[str, object]) -> str:
@@ -558,10 +610,8 @@ def _parse_visual_report(
             if node.args[0].id in entity_names:
                 entity_name = node.args[0].id
                 for kw in node.keywords:
-                    if kw.arg == "order_by":
-                        ov = _safe_eval(kw.value, env)
-                        if isinstance(ov, str):
-                            order_by = ov
+                    if kw.arg == "order_by" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                        order_by = kw.value.value
                     elif kw.arg == "posted" and _safe_eval(kw.value, env) is True:
                         posted_only = True
         elif isinstance(node, ast.Call) and _call_name(node.func) == "sort" and isinstance(node.func, ast.Attribute):
@@ -867,6 +917,8 @@ def import_python_project(
                 entity_form: StudioFormConfig | None = None
                 fields: list[StudioField] = []
                 table_parts: list[StudioTablePart] = []
+                calculations: list[StudioCalculation] = []
+                validations: list[StudioValidation] = []
                 commands: dict[str, str] = {}
                 command_roles: dict[str, list[str]] = {}
                 field_write_roles: dict[str, list[str]] = {}
@@ -887,6 +939,11 @@ def import_python_project(
                             check_seq = val
                         elif attr == "__owner_field__" and isinstance(val, str):
                             owner_only = True
+                        elif attr == "__parent_rollups__":
+                            if (rules := _parse_parent_rollups(stmt.value, env)) is not None:
+                                calculations.extend(rules)
+                            else:
+                                notes.append(f"{node.name}: проверьте вычисления родителя после импорта.")
                         elif attr == "__numbering__" and isinstance(val, dict):
                             num_prefix = str(val.get("prefix", ""))
                             num_field = str(val.get("field", ""))
@@ -976,6 +1033,9 @@ def import_python_project(
                                     part_fields.append(pf)
                         table_parts.append(StudioTablePart(stmt.name, part_label, part_fields))
                     elif isinstance(stmt, ast.FunctionDef):
+                        if (rules := _parse_parent_date_rules(stmt)) is not None:
+                            validations.extend(rules)
+                            continue
                         if stmt.name == "__init__":
                             body_str = ast.unparse(stmt.body)
                             if body_str.strip() == "super().__init__(**values)":
@@ -1037,6 +1097,8 @@ def import_python_project(
                     list_order=list_order,
                     commands=commands,
                     command_roles=command_roles,
+                    calculations=calculations,
+                    validations=validations,
                     form=entity_form,
                 ))
                 continue
@@ -1089,7 +1151,16 @@ def import_python_project(
                             lbl = str(_safe_eval(args[0], env) if args else _safe_eval(kw.get("name", ast.Constant(m_name)), env) or m_name)
                             ft_node = args[1] if len(args) > 1 else kw.get("field_type")
                             ft_name = _call_name(ft_node) if ft_node is not None else ("Decimal" if role == "Ресурс" else "str")
-                            vt_map = {"str": "Строка", "int": "Целое", "date": "Дата", "bool": "Да / нет", "Decimal": "Десятичное", "DecimalValue": "Десятичное"}
+                            vt_map = {
+                                "str": "Строка",
+                                "int": "Целое",
+                                "date": "Дата",
+                                "datetime": "Дата и время",
+                                "time": "Время",
+                                "bool": "Да / нет",
+                                "Decimal": "Десятичное",
+                                "DecimalValue": "Десятичное",
+                            }
                             v_type = vt_map.get(ft_name, "Десятичное" if role == "Ресурс" else "Строка")
                             members.append(StudioRegisterMember(m_name, lbl, role, v_type, "", req))
                 registers.append(StudioRegister(node.name, reg_kind, members))

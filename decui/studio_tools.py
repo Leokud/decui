@@ -53,6 +53,7 @@ from decui.reports import _parse_numeric_str, calc_aggregate, group_report_rows,
 from decui.studio_project import (
     ALIGN_TYPES,
     AGGREGATE_TYPES,
+    PARENT_ROLLUP_OPERATIONS,
     StudioCalculation,
     StudioDiagnostic,
     StudioEntity,
@@ -64,7 +65,11 @@ from decui.studio_project import (
     entity_report_fields,
     movement_compatible,
     movement_fields,
+    parse_choice_options,
+    parent_rollup_source,
     register_report_columns,
+    studio_date_fields,
+    studio_status_fields,
 )
 from decui.ui.chart import BarChart
 from decui.ui.form import FieldLayout
@@ -343,6 +348,8 @@ class ReportAdvancedDialog(QDialog):
         source_kind: str,
         model_name: str,
         selected_columns: list[str],
+        *,
+        section: str = "columns",
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Дополнительные настройки отчёта")
@@ -380,6 +387,7 @@ class ReportAdvancedDialog(QDialog):
         self.posted_only.setChecked(config.posted_only)
         self.from_record = QCheckBox("Открывать из карточки записи отбора (from_record)")
         self.from_record.setChecked(config.ref_filter_from_record)
+        self.from_record.setEnabled(bool(config.ref_filter))
         self.latest_only = QCheckBox("Только актуальные значения (срез последних)")
         self.latest_only.setChecked(config.latest_only)
 
@@ -397,19 +405,13 @@ class ReportAdvancedDialog(QDialog):
                 if item.kind in ("Date", "DateTime"):
                     self.date_filter.addItem(f"{item.label} ({item.name})", item.name)
             self.date_filter.setCurrentIndex(max(0, self.date_filter.findData(config.date_filter)))
-            form.addRow("Табличная часть", self.table_part)
-            form.addRow("Фильтр по периоду", self.date_filter)
-            form.addRow("", self.posted_only)
-            form.setRowVisible(self.table_part, bool(entity.table_parts))
-            form.setRowVisible(self.posted_only, entity.kind == "Документ")
+            self.table_part.hide()
             self.latest_only.hide()
         else:
             self.table_part.hide()
             self.date_filter.hide()
             self.posted_only.hide()
-            if register is not None and register.kind == "Сведения":
-                form.addRow("", self.latest_only)
-            else:
+            if register is None or register.kind != "Сведения":
                 self.latest_only.hide()
 
         form.addRow("", self.from_record)
@@ -468,6 +470,11 @@ class ReportAdvancedDialog(QDialog):
         self.text_filter_field.addItem("Не искать по строке", "")
         all_ent_fields: dict[str, StudioField] = {}
         if entity is not None:
+            extra_form.addRow("Фильтр по периоду", self.date_filter)
+            if entity.kind == "Документ":
+                extra_form.addRow("", self.posted_only)
+            else:
+                self.posted_only.hide()
             all_ent_fields, _ = entity_report_fields(entity, config.table_part)
             for fname, fdef in all_ent_fields.items():
                 if fdef.kind == "Boolean" or (fdef.kind == "Choice" and not fdef.multi):
@@ -481,6 +488,8 @@ class ReportAdvancedDialog(QDialog):
         else:
             self.choice_filter_field.hide()
             self.text_filter_field.hide()
+            if register is not None and register.kind == "Сведения":
+                extra_form.addRow("", self.latest_only)
 
         self.chart_label = QComboBox()
         self.chart_value = QComboBox()
@@ -508,26 +517,33 @@ class ReportAdvancedDialog(QDialog):
         extras_layout.addLayout(extra_form)
 
         self.style_table = QTableWidget(0, 5)
-        self.style_table.setHorizontalHeaderLabels(["Поле", "Значение", "Стиль", "Цвет (#RRGGBB)", "Жирный"])
+        self.style_table.setHorizontalHeaderLabels(["Поле", "Значение", "Стиль", "Цвет текста (#RRGGBB)", "Жирный"])
         self.style_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.style_table.verticalHeader().setVisible(False)
         self.style_table.verticalHeader().setDefaultSectionSize(34)
-        self._style_fields = list(all_ent_fields.keys())
-        self._style_labels = {k: v.label for k, v in all_ent_fields.items()}
+        self._style_fields = all_ent_fields
+        extras_layout.addStretch()
+        tabs.addTab(extras_page, "Фильтры и диаграмма")
+        if section == "filters":
+            tabs.setCurrentWidget(extras_page)
         if entity is not None:
-            extras_layout.addWidget(QLabel("Условное оформление строк отчёта"))
-            extras_layout.addWidget(self.style_table, 1)
+            styles_page = QWidget()
+            styles_layout = QVBoxLayout(styles_page)
+            styles_layout.addWidget(self.style_table, 1)
             for srule in config.row_styles:
                 self._add_style_row(srule)
             st_btns = QHBoxLayout()
-            add_st = QPushButton("Добавить правило цвета")
-            add_st.clicked.connect(lambda: self._add_style_row({}))
+            add_st = QPushButton("Добавить правило")
+            add_st.clicked.connect(lambda: self._add_style_row({"style": "current"}))
             del_st = QPushButton("Удалить правило")
             del_st.clicked.connect(lambda: self.style_table.removeRow(self.style_table.currentRow()))
             st_btns.addWidget(add_st)
             st_btns.addWidget(del_st)
             st_btns.addStretch()
-            extras_layout.addLayout(st_btns)
+            styles_layout.addLayout(st_btns)
+            tabs.addTab(styles_page, "Раскраска строк")
+            if section == "styles":
+                tabs.setCurrentWidget(styles_page)
         else:
             self.style_table.hide()
             extras_layout.addStretch()
@@ -587,17 +603,59 @@ class ReportAdvancedDialog(QDialog):
         row = self.style_table.rowCount()
         self.style_table.insertRow(row)
         field_box = QComboBox()
-        for fname in self._style_fields:
-            field_box.addItem(f"{self._style_labels.get(fname, fname)} ({fname})", fname)
+        for field in self._style_fields.values():
+            field_box.addItem(f"{field.label} ({field.name})", field.name)
         field_box.setCurrentIndex(max(0, field_box.findData(rule.get("field", ""))))
         self.style_table.setCellWidget(row, 0, field_box)
-        self.style_table.setItem(row, 1, QTableWidgetItem(rule.get("value", "")))
+        value_box = QComboBox()
+        value_box.setEditable(True)
+
+        def load_values() -> None:
+            value_box.clear()
+            item = self._style_fields.get(field_box.currentData())
+            if item is None:
+                return
+            if item.kind == "Boolean":
+                value_box.addItem("Да", "true")
+                value_box.addItem("Нет", "false")
+            elif item.kind == "Choice" and not item.multi:
+                for code, label in parse_choice_options(item.choices):
+                    value_box.addItem(label, code)
+            elif item.kind == "Ref":
+                for seed in self._project.initial_data:
+                    if seed.entity == item.target:
+                        label = seed.values.get(item.representation_field or "name") or seed.values.get("title")
+                        if label and value_box.findText(label) < 0:
+                            value_box.addItem(label, label)
+            else:
+                value_box.setEditText("")
+
+        field_box.currentIndexChanged.connect(load_values)
+        load_values()
+        value = rule.get("value", "")
+        saved_index = value_box.findData(value)
+        if saved_index >= 0:
+            value_box.setCurrentIndex(saved_index)
+        elif value:
+            value_box.setEditText(value)
+        self.style_table.setCellWidget(row, 1, value_box)
         style_box = QComboBox()
         for code, title in (("", "Обычный"), ("completed", "Выполнено (серый зачёркнутый)"), ("current", "Активный (синий жирный)")):
             style_box.addItem(title, code)
         style_box.setCurrentIndex(max(0, style_box.findData(rule.get("style", ""))))
         self.style_table.setCellWidget(row, 2, style_box)
-        self.style_table.setItem(row, 3, QTableWidgetItem(rule.get("color", "")))
+        colors = QComboBox()
+        colors.setEditable(True)
+        for name, hex_color in (("По стилю", ""), ("Зелёный", "#15803d"), ("Янтарный", "#a16207"),
+                                ("Красный", "#dc2626"), ("Синий", "#2563eb")):
+            colors.addItem(name, hex_color)
+        hex_color = rule.get("color", "")
+        color_index = colors.findData(hex_color)
+        if color_index >= 0:
+            colors.setCurrentIndex(color_index)
+        else:
+            colors.setEditText(hex_color)
+        self.style_table.setCellWidget(row, 3, colors)
         bold_item = QTableWidgetItem()
         bold_item.setFlags(bold_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         bold_item.setCheckState(Qt.CheckState.Checked if rule.get("bold") in ("1", "True", "true") else Qt.CheckState.Unchecked)
@@ -646,15 +704,23 @@ class ReportAdvancedDialog(QDialog):
                 f_box = self.style_table.cellWidget(r, 0)
                 s_box = self.style_table.cellWidget(r, 2)
                 if isinstance(f_box, QComboBox) and isinstance(s_box, QComboBox) and f_box.currentData():
-                    val_item = self.style_table.item(r, 1)
-                    col_item = self.style_table.item(r, 3)
+                    value_box = self.style_table.cellWidget(r, 1)
+                    color_box = self.style_table.cellWidget(r, 3)
                     bold_item = self.style_table.item(r, 4)
+                    assert isinstance(value_box, QComboBox) and isinstance(color_box, QComboBox)
+                    value = value_box.findText(value_box.currentText())
+                    color = color_box.findText(color_box.currentText())
+                    style = s_box.currentData() or ""
+                    color_code = color_box.itemData(color) if color >= 0 else color_box.currentText().strip()
+                    bold = bold_item is not None and bold_item.checkState() == Qt.CheckState.Checked
+                    if not (style or color_code or bold):
+                        continue
                     row_styles.append({
                         "field": f_box.currentData(),
-                        "value": val_item.text() if val_item else "",
-                        "style": s_box.currentData() or "",
-                        "color": col_item.text().strip() if col_item else "",
-                        "bold": "1" if (bold_item and bold_item.checkState() == Qt.CheckState.Checked) else "",
+                        "value": value_box.itemData(value) if value >= 0 else value_box.currentText(),
+                        "style": style,
+                        "color": color_code,
+                        "bold": "1" if bold else "",
                     })
         return {
             "section": self.section.currentText().strip(),
@@ -1285,7 +1351,7 @@ class CalculationsValidationsDialog(QDialog):
         # Tab 1: Calculations
         calc_page = QWidget()
         calc_layout = QVBoxLayout(calc_page)
-        calc_layout.addWidget(QLabel("Правила автоматически генерируют before_save() для пересчёта строк, итогов и подстановки цен. Двойной щелчок — изменить."))
+        calc_layout.addWidget(QLabel("Двойной щелчок открывает правило. Итоги по дочерним записям обновляются при сохранении и удалении."))
         self.calc_list = QListWidget()
         self.calc_list.itemDoubleClicked.connect(lambda _item: self._edit_selected_calc())
         calc_layout.addWidget(self.calc_list, 1)
@@ -1308,12 +1374,15 @@ class CalculationsValidationsDialog(QDialog):
         calc_btns.addWidget(del_calc)
         calc_btns.addStretch()
         calc_layout.addLayout(calc_btns)
+        parent_total = QPushButton("Пересчитать поле родителя…")
+        parent_total.clicked.connect(lambda: self._open_calc_dialog("parent_rollup"))
+        calc_layout.addWidget(parent_total, alignment=Qt.AlignmentFlag.AlignLeft)
         tabs.addTab(calc_page, "Вычисления")
 
         # Tab 2: Validations
         val_page = QWidget()
         val_layout = QVBoxLayout(val_page)
-        val_layout.addWidget(QLabel("Проверки выполняются перед сохранением и показывают понятное сообщение об ошибке. Двойной щелчок — изменить."))
+        val_layout.addWidget(QLabel("Проверки срабатывают при сохранении. Остатки проверяются при проведении. Двойной щелчок открывает правило."))
         self.val_list = QListWidget()
         self.val_list.itemDoubleClicked.connect(lambda _item: self._edit_selected_val())
         val_layout.addWidget(self.val_list, 1)
@@ -1339,6 +1408,7 @@ class CalculationsValidationsDialog(QDialog):
         for label, kind in (
             ("Контроль отрицательных остатков", "balance"),
             ("Проверка пересечения интервалов", "overlap"),
+            ("Дата относительно родителя", "parent_date"),
         ):
             button = QPushButton(label)
             button.clicked.connect(lambda _checked=False, k=kind: self._open_val_dialog(k))
@@ -1372,6 +1442,9 @@ class CalculationsValidationsDialog(QDialog):
                 self.calc_list.addItem(f"[Итог] {c.target} = {c.operator}({c.source_part}.{c.left or '*'})")
             elif c.kind == "header_formula":
                 self.calc_list.addItem(f"[Шапка] {c.target} = {c.left} {c.operator} {c.right}")
+            elif c.kind == "parent_rollup":
+                operation = PARENT_ROLLUP_OPERATIONS.get(c.operator, c.operator)
+                self.calc_list.addItem(f"[Родитель] {c.parent_ref}.{c.target} · {operation}")
             else:
                 self.calc_list.addItem(f"[Регистр] {c.target} ← {c.register}.{c.resource}")
         self.val_list.clear()
@@ -1384,6 +1457,8 @@ class CalculationsValidationsDialog(QDialog):
                 self.val_list.addItem(f"[Остатки при проведении] {v.register}.{v.resource}")
             elif v.kind == "overlap":
                 self.val_list.addItem(f"[Интервалы] {v.target}: {v.column} — {v.other}")
+            elif v.kind == "parent_date":
+                self.val_list.addItem(f"[Дата родителя] {v.target} {v.operator} {v.column}.{v.other}")
             else:
                 self.val_list.addItem(f"[Сравнение] {v.target} {v.operator} {v.other}: {v.message}")
 
@@ -1416,7 +1491,9 @@ class CalculationsValidationsDialog(QDialog):
         dlg.resize(480, 320)
         form = QFormLayout(dlg)
         created_calc: StudioCalculation | None = None
-        if kind == "row_formula":
+        if kind == "parent_rollup":
+            created_calc = self._parent_rollup_dialog(dlg, form, existing)
+        elif kind == "row_formula":
             if not self._entity.table_parts:
                 QMessageBox.information(self, "Вычисления", "Сначала добавьте табличную часть.")
                 return
@@ -1643,6 +1720,111 @@ class CalculationsValidationsDialog(QDialog):
         dlg.deleteLater()
         self._refresh_lists()
 
+    def _parent_links(self, predicate: Callable[[StudioEntity], bool]) -> dict[str, tuple[StudioField, StudioEntity]]:
+        entities = {entity.name: entity for entity in self._project.entities}
+        return {
+            item.name: (item, target)
+            for item in self._entity.fields
+            if item.kind == "Ref" and (target := entities.get(item.target)) is not None and predicate(target)
+        }
+
+    def _parent_rollup_dialog(
+        self, dialog: QDialog, form: QFormLayout, existing: StudioCalculation | None,
+    ) -> StudioCalculation | None:
+        def numeric_fields(entity: StudioEntity) -> list[StudioField]:
+            return [item for item in entity.fields if item.kind in ("Integer", "Decimal")]
+
+        links = self._parent_links(lambda parent: bool(numeric_fields(parent)))
+        if not links:
+            QMessageBox.information(self, "Итог по дочерним записям", "Добавьте ссылку на объект с числовым полем для итога.")
+            return None
+        link, target, operation, source, status = (QComboBox() for _ in range(5))
+        message = QLineEdit(existing.notification if existing else "")
+        message.setPlaceholderText("Пусто — без уведомления")
+        for field, parent in links.values():
+            link.addItem(f"{field.label} → {parent.label}", field.name)
+        for key, label in PARENT_ROLLUP_OPERATIONS.items():
+            operation.addItem(label, key)
+        form.addRow("Ссылка на родителя", link)
+        form.addRow("Поле итога у родителя", target)
+        form.addRow("Операция", operation)
+        form.addRow("Поле дочерней записи", source)
+        form.addRow("Значение завершения", status)
+        form.addRow("Уведомление при 100 %", message)
+
+        def load_targets() -> None:
+            previous = target.currentData()
+            target.clear()
+            for item in numeric_fields(links[link.currentData()][1]):
+                target.addItem(item.label, item.name)
+            target.setCurrentIndex(max(0, target.findData(previous)))
+
+        def load_status() -> None:
+            status.clear()
+            item = next((f for f in studio_status_fields(self._entity) if f.name == source.currentData()), None)
+            if item is None or operation.currentData() != "percent":
+                return
+            workflow = self._entity.workflow
+            if item.kind == "Boolean":
+                options = [("true", "Да"), ("false", "Нет")]
+            elif workflow is not None and item.name == workflow.field_name:
+                options = [(state, state) for state in workflow.states]
+            else:
+                options = parse_choice_options(item.choices)
+            for code, label in options:
+                status.addItem(label, code)
+
+        def load_sources() -> None:
+            kind = operation.currentData()
+            source.clear()
+            fields = studio_status_fields(self._entity) if kind == "percent" else numeric_fields(self._entity)
+            for item in fields:
+                source.addItem(item.label, item.name)
+            form.setRowVisible(source, kind != "count")
+            form.setRowVisible(status, kind == "percent")
+            form.setRowVisible(message, kind == "percent")
+            load_status()
+
+        link.currentIndexChanged.connect(load_targets)
+        operation.currentIndexChanged.connect(load_sources)
+        source.currentIndexChanged.connect(load_status)
+        if existing:
+            link.setCurrentIndex(max(0, link.findData(existing.parent_ref)))
+            operation.setCurrentIndex(max(0, operation.findData(existing.operator)))
+        else:
+            operation.setCurrentIndex(operation.findData("count"))
+        load_targets()
+        load_sources()
+        if existing:
+            target.setCurrentIndex(max(0, target.findData(existing.target)))
+            source.setCurrentIndex(max(0, source.findData(existing.left)))
+            status.setCurrentIndex(max(0, status.findData(existing.status_value)))
+
+        result: StudioCalculation | None = None
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        form.addRow(buttons)
+
+        def accept() -> None:
+            nonlocal result
+            kind = operation.currentData()
+            draft = StudioCalculation(
+                kind="parent_rollup", parent_ref=link.currentData(), target=target.currentData(), operator=kind,
+                left=(source.currentData() or "") if kind != "count" else "",
+                status_value=status.currentData() or "", notification=message.text().strip(),
+            )
+            try:
+                parent_rollup_source(self._entity, draft, {e.name: e for e in self._project.entities})
+            except ValueError as exc:
+                QMessageBox.warning(dialog, "Итог по дочерним записям", str(exc))
+                return
+            result = draft
+            dialog.accept()
+
+        buttons.accepted.connect(accept)
+        buttons.rejected.connect(dialog.reject)
+        dialog.exec()
+        return result
+
     def _open_val_dialog(self, kind: str, *, row: int | None = None) -> None:
         existing = self._validations[row] if row is not None else None
         dlg = QDialog(self)
@@ -1652,7 +1834,9 @@ class CalculationsValidationsDialog(QDialog):
         msg_edit = QLineEdit(existing.message if existing is not None else "")
         msg_edit.setPlaceholderText("Текст сообщения при нарушении проверки")
         created_val: StudioValidation | None = None
-        if kind in ("balance", "overlap"):
+        if kind == "parent_date":
+            created_val = self._parent_date_dialog(dlg, form, msg_edit, existing)
+        elif kind in ("balance", "overlap"):
             created_val = self._business_validation(dlg, form, msg_edit, kind, existing)
         elif kind in ("require_rows", "unique_rows"):
             if not self._entity.table_parts:
@@ -1733,6 +1917,51 @@ class CalculationsValidationsDialog(QDialog):
                 self._validations.append(created_val)
         dlg.deleteLater()
         self._refresh_lists()
+
+    def _parent_date_dialog(
+        self, dialog: QDialog, form: QFormLayout, message: QLineEdit, existing: StudioValidation | None,
+    ) -> StudioValidation | None:
+        links = self._parent_links(lambda parent: bool(studio_date_fields(parent)))
+        dates = studio_date_fields(self._entity)
+        if not links or not dates:
+            QMessageBox.information(self, "Дата родителя", "Добавьте ссылку на родителя и поля даты в обоих объектах.")
+            return None
+        link, child, parent, direction = (QComboBox() for _ in range(4))
+        for item, owner in links.values():
+            link.addItem(f"{item.label} → {owner.label}", item.name)
+        for item in dates:
+            child.addItem(item.label, item.name)
+        direction.addItem("Не позже даты родителя", "<=")
+        direction.addItem("Не раньше даты родителя", ">=")
+
+        def load_parent_dates() -> None:
+            parent.clear()
+            for item in studio_date_fields(links[link.currentData()][1]):
+                parent.addItem(item.label, item.name)
+
+        link.currentIndexChanged.connect(load_parent_dates)
+        if existing:
+            link.setCurrentIndex(max(0, link.findData(existing.column)))
+            child.setCurrentIndex(max(0, child.findData(existing.target)))
+            direction.setCurrentIndex(max(0, direction.findData(existing.operator)))
+        load_parent_dates()
+        if existing:
+            parent.setCurrentIndex(max(0, parent.findData(existing.other)))
+        form.addRow("Ссылка на родителя", link)
+        form.addRow("Дата дочерней записи", child)
+        form.addRow("Условие", direction)
+        form.addRow("Дата родителя", parent)
+        form.addRow("Сообщение об ошибке", message)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        form.addRow(buttons)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        if not dialog.exec():
+            return None
+        return StudioValidation(
+            kind="parent_date", target=child.currentData(), column=link.currentData(),
+            operator=direction.currentData(), other=parent.currentData(), message=message.text().strip(),
+        )
 
     def _business_validation(
         self, dialog: QDialog, form: QFormLayout, message: QLineEdit, kind: str,
@@ -1993,26 +2222,17 @@ class ReportPreviewDialog(QDialog):
                         text = f"{c.prefix}{text}{c.suffix}"
                 item = QTableWidgetItem(text)
                 style = str(row.get("_style", "")).lower()
+                font = item.font()
+                font.setBold(bool(row.get("_bold")) or style in ("current", "active", "bold", "group"))
+                font.setStrikeOut(bool(row.get("_strikeout")) or style in ("completed", "done"))
+                item.setFont(font)
                 if style == "group":
                     item.setBackground(QColor("#e3ecfa"))
                     item.setForeground(QColor("#163761"))
-                    font = item.font()
-                    font.setBold(True)
-                    item.setFont(font)
                 elif style in ("completed", "done"):
-                    font = item.font()
-                    font.setStrikeOut(True)
-                    item.setFont(font)
                     item.setForeground(QColor("#808080"))
                 elif style in ("current", "active"):
-                    font = item.font()
-                    font.setBold(True)
-                    item.setFont(font)
                     item.setForeground(QColor("#0d6efd"))
-                if row.get("_bold"):
-                    font = item.font()
-                    font.setBold(True)
-                    item.setFont(font)
                 if row.get("_color"):
                     item.setForeground(QColor(row["_color"]))
                 self.table.setItem(r_idx, c_idx, item)
@@ -2061,7 +2281,10 @@ class ReportPreviewDialog(QDialog):
 class ProjectOverviewWidget(QWidget):
     """Project summary, navigation structure, ER diagram, and clickable diagnostics."""
 
-    def __init__(self, on_navigate: Callable[[str, str], None]) -> None:
+    def __init__(
+        self, on_navigate: Callable[[str, str], None],
+        on_build: Callable[[], None], on_export_description: Callable[[], None],
+    ) -> None:
         super().__init__()
         self._on_navigate = on_navigate
         self._diagnostics: list[StudioDiagnostic] = []
@@ -2071,6 +2294,16 @@ class ProjectOverviewWidget(QWidget):
         self.stats.setWordWrap(True)
         self.stats.setStyleSheet("font-weight: 600; padding: 6px 2px;")
         layout.addWidget(self.stats)
+
+        actions = QHBoxLayout()
+        build = QPushButton("Собрать приложение…")
+        build.clicked.connect(on_build)
+        actions.addWidget(build)
+        export = QPushButton("Экспорт описания (README.md)")
+        export.clicked.connect(on_export_description)
+        actions.addWidget(export)
+        actions.addStretch()
+        layout.addLayout(actions)
 
         tabs = QTabWidget()
         layout.addWidget(tabs, 1)
@@ -2175,7 +2408,12 @@ class ProjectOverviewWidget(QWidget):
                 direction = "Приход" if mv.income else "Расход"
                 QTreeWidgetItem(node, [f"⇒ Регистр {mv.register} ({direction})"])
             for calc in entity.calculations:
-                QTreeWidgetItem(node, [f"ƒ {calc.target} ({calc.kind})"])
+                if calc.kind == "parent_rollup":
+                    target = f"{calc.parent_ref}.{calc.target}"
+                    operation = PARENT_ROLLUP_OPERATIONS.get(calc.operator, calc.operator)
+                    QTreeWidgetItem(node, [f"ƒ {target} ({operation})"])
+                else:
+                    QTreeWidgetItem(node, [f"ƒ {calc.target} ({calc.kind})"])
         for rep in project.reports:
             parent = section_node(rep.section or "Отчёты")
             from_rec = " [из карточки]" if rep.ref_filter_from_record else ""

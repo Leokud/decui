@@ -27,7 +27,7 @@ AGGREGATE_TYPES = {
 }
 ALIGN_TYPES = {"": "Авто", "left": "Слева", "center": "По центру", "right": "Справа"}
 CURRENCY_PRESETS = ("", "RUB", "USD", "EUR", "₽", "$", "€")
-DESCRIPTION_FILENAME = "Описание проекта.txt"
+DESCRIPTION_FILENAME = "README.md"
 NUMBERING_PATTERNS = (
     "",
     "{seq:08d}",
@@ -422,7 +422,7 @@ class StudioMovement:
 @dataclass
 class StudioCalculation:
     target: str
-    kind: str = "row_formula"  # "row_formula" | "table_total" | "header_formula" | "lookup"
+    kind: str = "row_formula"  # "row_formula" | "table_total" | "header_formula" | "lookup" | "parent_rollup"
     source_part: str = ""
     left: str = ""
     operator: str = "*"
@@ -432,11 +432,14 @@ class StudioCalculation:
     date_field: str = ""
     dimension_map: dict[str, str] = field(default_factory=dict)
     only_if_empty: bool = True
+    parent_ref: str = ""
+    status_value: str = ""
+    notification: str = ""
 
 
 @dataclass
 class StudioValidation:
-    kind: str = "require_rows"  # "require_rows" | "unique_rows" | "compare" | "overlap" | "balance"
+    kind: str = "require_rows"  # "require_rows" | "unique_rows" | "compare" | "overlap" | "balance" | "parent_date"
     target: str = ""
     column: str = ""
     operator: str = ">="
@@ -444,6 +447,66 @@ class StudioValidation:
     message: str = ""
     register: str = ""
     resource: str = ""
+
+
+PARENT_ROLLUP_OPERATIONS = {"sum": "Сумма", "count": "Количество", "percent": "% выполненных"}
+
+
+def studio_date_fields(entity: StudioEntity) -> list[StudioField]:
+    fields = [item for item in entity.fields if item.kind in ("Date", "DateTime")]
+    if entity.kind == "Документ":
+        fields.insert(0, StudioField("date", "Дата документа", "DateTime"))
+    return fields
+
+
+def studio_status_fields(entity: StudioEntity) -> list[StudioField]:
+    fields = [
+        item for item in entity.fields
+        if item.kind == "Boolean" or (item.kind == "Choice" and not item.multi)
+    ]
+    if entity.kind == "Документ":
+        fields.append(StudioField("posted", "Проведён", "Boolean"))
+    if entity.workflow is not None:
+        workflow = entity.workflow
+        choices = ",".join(workflow.states)
+        fields.append(StudioField(workflow.field_name, "Статус согласования", "Choice", choices=choices))
+    return fields
+
+
+def parent_rollup_source(
+    entity: StudioEntity, rule: StudioCalculation, entities: dict[str, StudioEntity],
+) -> tuple[tuple[str, str], str]:
+    ref = next((item for item in entity.fields if item.name == rule.parent_ref and item.kind == "Ref"), None)
+    parent = entities.get(ref.target) if ref is not None else None
+    target = next((item for item in parent.fields if item.name == rule.target), None) if parent else None
+    if target is None or target.kind not in ("Integer", "Decimal") or rule.operator not in PARENT_ROLLUP_OPERATIONS:
+        raise ValueError(f"{entity.label}: для итога выберите ссылку, числовое поле родителя и операцию.")
+    assert parent is not None
+    completed: bool | str = True
+    if rule.operator == "sum":
+        source = next((item for item in entity.fields if item.name == rule.left), None)
+        if source is None or source.kind not in ("Integer", "Decimal"):
+            raise ValueError(f"{entity.label}: для суммы выберите числовое поле дочерней записи.")
+        if source.kind == "Decimal" and target.kind == "Integer":
+            raise ValueError(f"{entity.label}: для десятичной суммы выберите десятичное поле родителя.")
+    if rule.operator == "percent":
+        status = next((item for item in studio_status_fields(entity) if item.name == rule.left), None)
+        valid = False
+        if status is not None and status.kind == "Boolean":
+            valid = rule.status_value in ("true", "false")
+            completed = rule.status_value == "true"
+        elif status is not None:
+            choices = (entity.workflow.states if entity.workflow and status.name == entity.workflow.field_name
+                       else [code for code, _ in parse_choice_options(status.choices)])
+            valid = rule.status_value in choices
+            completed = rule.status_value
+        if not valid:
+            raise ValueError(f"{entity.label}: выберите поле статуса и значение завершения.")
+    notification = rule.notification if rule.operator == "percent" else ""
+    return (parent.name, target.name), (
+        f"ParentRollup({rule.parent_ref!r}, {rule.target!r}, {rule.operator!r}, "
+        f"{rule.left!r}, {completed!r}, {notification!r})"
+    )
 
 
 @dataclass
@@ -1011,7 +1074,15 @@ class StudioReport:
 
 
 REGISTER_TYPES = {"Накопление": "accumulation", "Сведения": "information"}
-DIMENSION_TYPES = {"Строка": "str", "Целое": "int", "Дата": "datetime.date", "Да / нет": "bool", "Ссылка": ""}
+DIMENSION_TYPES = {
+    "Строка": "str",
+    "Целое": "int",
+    "Дата": "datetime.date",
+    "Дата и время": "datetime.datetime",
+    "Время": "datetime.time",
+    "Да / нет": "bool",
+    "Ссылка": "",
+}
 RESOURCE_TYPES = {"Целое": "int", "Десятичное": "DecimalValue"}
 INFORMATION_RESOURCE_TYPES = {**RESOURCE_TYPES, "Строка": "str"}
 
@@ -1074,7 +1145,7 @@ class StudioRegister:
                     arguments += f", representation_field={rep!r}"
             else:
                 arguments = f"{item.label!r}, field_type={field_type}"
-                if field_type in ("datetime.date", "DecimalValue"):
+                if field_type in ("datetime.date", "datetime.datetime", "datetime.time", "DecimalValue"):
                     imports.add(field_type.split(".")[0])
             lines.append(f"    {item.name} = {constructor}({arguments}, required={item.required!r})")
         return "\n".join(lines)
@@ -1427,7 +1498,8 @@ def entity_report_source(
         filter_field = fields[config.ref_filter]
         imports.add("RefParam")
         from_rec = ", from_record=True" if config.ref_filter_from_record else ""
-        lines.append(f"    selected = RefParam({filter_field.label!r}, {filter_field.target!r}{from_rec})")
+        display = f", representation_field={filter_field.representation_field!r}" if filter_field.representation_field else ""
+        lines.append(f"    selected = RefParam({filter_field.label!r}, {filter_field.target!r}{display}{from_rec})")
     if choice_param_field is not None:
         imports.add("ChoiceParam")
         if choice_param_field.kind == "Boolean":
@@ -1491,11 +1563,17 @@ def entity_report_source(
     include_tp = ", include_table_parts=True" if config.table_part else ""
     lines.append(f"        records = db.filter({config.entity}{ordering}{include_tp}, **filters)")
 
-    references = {col: fields[col].target for col in config.columns if fields[col].kind == "Ref"}
-    if references:
+    references = tuple(col for col in config.columns if fields[col].kind == "Ref")
+    styled_references = tuple(
+        rule["field"] for rule in config.row_styles if fields[rule["field"]].kind == "Ref"
+    )
+    reference_labels = dict.fromkeys((*references, *styled_references))
+    if reference_labels:
         lines.append("        labels = {")
-        for col, target in references.items():
-            lines.append(f"            {col!r}: {{item.id: str(item) for item in db.list({target})}},")
+        for col in reference_labels:
+            field = fields[col]
+            label = f"str(getattr(item, {field.representation_field!r}, None) or item)" if field.representation_field else "str(item)"
+            lines.append(f"            {col!r}: {{item.id: {label} for item in db.list({field.target})}},")
         lines.append("        }")
     lines.extend(("        rows: list[dict[str, object]] = []", "        for record in records:"))
     if config.table_part:
@@ -1552,10 +1630,10 @@ def entity_report_source(
             f"{indent}group_refs = {tuple(references)!r} if self._interactive_grouping else {default_refs!r}",
             f"{indent}if group_refs:",
             f"{indent}    row['_group_keys'] = {{name: row[name] for name in group_refs}}",
-            f"{indent}for name, choices in labels.items():",
+            f"{indent}for name in {references!r}:",
             f"{indent}    value = row[name]",
             f"{indent}    if isinstance(value, int):",
-            f"{indent}        row[name] = choices.get(value, value)",
+            f"{indent}        row[name] = labels[name].get(value, value)",
         ))
     for style_rule in config.row_styles:
         s_field = style_rule["field"]
@@ -1564,11 +1642,16 @@ def entity_report_source(
         field_path = f"{config.table_part}.{s_field}" if in_row else s_field
         raw_expr = f"line.get({s_field!r})" if in_row else f"getattr(record, {s_field!r})"
         f_def = fields[s_field]
+        if not (style_rule.get("style") or style_rule.get("color", "").strip()
+                or style_rule.get("bold", "") in ("1", "True", "true")):
+            continue
         if f_def.kind == "Boolean":
             expected = s_val.strip().casefold() in ("true", "да", "1")
             cond = f"bool({raw_expr}) is {expected!r}"
         else:
             cond = f"str({raw_expr} if {raw_expr} is not None else '') == {s_val!r}"
+            if f_def.kind == "Ref":
+                cond = f"({cond} or labels[{s_field!r}].get({raw_expr}) == {s_val!r})"
         lines.append(f"{indent}if db.can_read_field({config.entity}, {field_path!r}) and {cond}:")
         if style_rule.get("style"):
             lines.append(f"{indent}    row['_style'] = {style_rule['style']!r}")
@@ -1661,6 +1744,19 @@ def calculations_and_validations_source(
                 raise ValueError(f"{entity.label}: выберите ключ и два разных поля даты или времени одного типа.")
             before_body.append(
                 f"        db.ensure_no_overlap(self, {key.name!r}, {start.name!r}, {end.name!r}, message={msg!r})"
+            )
+        elif rule.kind == "parent_date":
+            ref = header_fields.get(rule.column)
+            parent = entities.get(ref.target) if ref is not None and ref.kind == "Ref" else None
+            if (
+                rule.operator not in ("<=", ">=") or parent is None
+                or rule.target not in {item.name for item in studio_date_fields(entity)}
+                or rule.other not in {item.name for item in studio_date_fields(parent)}
+            ):
+                raise ValueError(f"{entity.label}: выберите ссылку, даты дочерней и родительской записей и условие.")
+            before_body.append(
+                f"        db.ensure_parent_date(self, {rule.column!r}, {rule.target!r}, {rule.other!r}, "
+                f"no_later={rule.operator == '<='!r}, message={msg!r})"
             )
         elif rule.kind == "require_rows":
             if rule.target not in part_fields:
@@ -1775,7 +1871,10 @@ def calculations_and_validations_source(
 
     # 2. Calculations ordered: lookup -> row_formula -> table_total -> header_formula
     order_rank = {"lookup": 0, "row_formula": 1, "table_total": 2, "header_formula": 3}
-    ordered_calcs = sorted(entity.calculations, key=lambda c: order_rank.get(c.kind, 9))
+    ordered_calcs = sorted(
+        (rule for rule in entity.calculations if rule.kind != "parent_rollup"),
+        key=lambda c: order_rank.get(c.kind, 9),
+    )
     calc_lines: list[str] = []
     for idx, calc in enumerate(ordered_calcs):
         if calc.kind == "lookup":
@@ -1964,6 +2063,19 @@ class StudioSeed:
     tables: dict[str, list[dict[str, str]]] = field(default_factory=dict)
     post: bool = False
 
+    def remap_references(self, entity: StudioEntity, keys: dict[str, str]) -> None:
+        """Update links to other initial records after renaming their keys."""
+        def remap(values: dict[str, str], fields: list[StudioField]) -> None:
+            for item in fields:
+                if item.kind == "Ref" and item.name in values:
+                    value = values[item.name]
+                    values[item.name] = keys.get(value, value)
+
+        remap(self.values, entity.fields)
+        for part in entity.table_parts:
+            for values in self.tables.get(part.name, []):
+                remap(values, part.fields)
+
 
 @dataclass
 class StudioReminder:
@@ -1987,6 +2099,17 @@ def initial_data_source(
     order: TopologicalSorter[str] = TopologicalSorter()
     statements: dict[str, str] = {}
     needs_ids = False
+    income_by_register: dict[str, list[str]] = {}
+    for record in seeds:
+        entity = by_entity.get(record.entity)
+        if entity is None:
+            raise ValueError(f"{record.key}: объект начальной записи не найден.")
+        if record.post and entity.kind != "Документ":
+            raise ValueError(f"Начальная запись «{record.key}»: проведение доступно только для документов.")
+        if record.post:
+            for rule in entity.movements:
+                if rule.income:
+                    income_by_register.setdefault(rule.register, []).append(record.key)
 
     def values_source(
         values: dict[str, str], fields: list[StudioField], label: str, dependencies: list[str],
@@ -2031,11 +2154,7 @@ def initial_data_source(
         return "{" + ", ".join(values_code) + "}"
 
     for record in seeds:
-        entity = by_entity.get(record.entity)
-        if entity is None:
-            raise ValueError(f"{record.key}: объект начальной записи не найден.")
-        if record.post and entity.kind != "Документ":
-            raise ValueError(f"Начальная запись «{record.key}»: проведение доступно только для документов.")
+        entity = by_entity[record.entity]
         dependencies: list[str] = []
         label = f"Начальная запись «{record.key}»"
 
@@ -2049,8 +2168,14 @@ def initial_data_source(
                 raise ValueError(f"{label}: таблица «{part}» не найдена.")
             items = ", ".join(values_source(row, parts[part], label, dependencies) for row in rows)
             arguments.append(f"{part}=[{items}]")
-        order.add(record.key, *dependencies)
         needs_ids |= bool(dependencies)
+        if record.post:
+            for rule in entity.movements:
+                if not rule.income:
+                    dependencies.extend(
+                        key for key in income_by_register.get(rule.register, ()) if key != record.key
+                    )
+        order.add(record.key, *dict.fromkeys(dependencies))
         call = "db.post" if record.post else "db.save"
         extra = "" if record.post else ", validate=True"
         statements[record.key] = f"{call}({record.entity}({', '.join(arguments)}){extra})"
@@ -2140,39 +2265,47 @@ class StudioProject:
         return sections
 
     def describe(self) -> str:
-        """Render the editable project metadata as plain text."""
-        lines = [self.title, "", f"Идентификатор приложения — {self.app_id}.", "", "Сущности"]
+        """Render the editable project metadata as Markdown."""
+        lines = [f"# {self.title}", "", f"Идентификатор приложения — `{self.app_id}`.", "", "## Сущности"]
 
         def describe_fields(fields: list[StudioField]) -> None:
             lines.append("")
             for item in fields:
                 target = f" → {item.target}" if item.target else ""
                 required = ", обязательное" if item.required else ""
-                lines.append(f"  • {item.name} — {item.label} ({item.kind}{target}{required})")
+                lines.append(f"- `{item.name}` — {item.label} ({item.kind}{target}{required})")
 
         for entity in self.entities:
-            lines.extend(("", f"{entity.label} ({entity.name}) — {entity.kind}"))
-            describe_fields(entity.fields)
+            lines.extend(("", f"### {entity.label} (`{entity.name}`) — {entity.kind}"))
+            fields = entity.fields
+            if entity.kind == "Документ":
+                fields = [
+                    StudioField("date", "Дата", "DateTime"), StudioField("number", "Номер"),
+                    StudioField("posted", "Проведён", "Boolean"), *fields,
+                ]
+            describe_fields(fields)
             for part in entity.table_parts:
-                lines.extend(("", f"Табличная часть «{part.label}» ({part.name})"))
+                lines.extend(("", f"#### Табличная часть «{part.label}» (`{part.name}`)"))
                 describe_fields(part.fields)
-        lines.extend(("", "Регистры", ""))
+            if entity.movements:
+                lines.extend(("", "Движения — " + ", ".join(f"`{rule.register}`" for rule in entity.movements) + "."))
+        lines.extend(("", "## Регистры", ""))
         for register in self.registers:
-            lines.append(f"{register.name} — {register.kind}")
+            lines.extend((f"### `{register.name}` — {register.kind}", ""))
             for member in register.members:
                 target = f" → {member.target}" if member.target else ""
-                lines.append(f"  • {member.name} — {member.label} ({member.kind.lower()}, {member.value_type}{target})")
+                lines.append(f"- `{member.name}` — {member.label} ({member.kind.lower()}, {member.value_type}{target})")
             lines.append("")
-        lines.extend(("Отчёты", ""))
+        lines.extend(("## Отчёты", ""))
         for report in self.reports:
             source = f"{report.entity}.{report.table_part}" if report.table_part else report.entity
             columns = ", ".join(report.columns)
             details = f" Колонки — {columns}." if columns else ""
-            lines.append(f"  • {report.title} ({report.name}). Источник — {source}.{details}")
+            lines.append(f"- {report.title} (`{report.name}`). Источник — `{source}`.{details}")
         roles = set(self.all_roles())
         if self.local_accounts:
             roles.add("admin")
-        lines.extend(("", "Роли", "", *(f"  • {role}" for role in sorted(roles))))
+        lines.extend(("", "## Роли", "", *(f"- `{role}`" for role in sorted(roles))))
         if not roles:
             lines.append("Роли не настроены.")
         return "\n".join(lines) + "\n"
@@ -2293,6 +2426,13 @@ class StudioProject:
                             style_rule["field"] = new
                     _rename_key(report.column_options, old, new)
         for calc in entity.calculations:
+            if calc.kind == "parent_rollup":
+                if not part:
+                    if calc.parent_ref == old:
+                        calc.parent_ref = new
+                    if calc.left == old:
+                        calc.left = new
+                continue
             p_name, c_name = _calc_split_target(calc.target)
             if p_name == part and c_name == old:
                 calc.target = f"{part}.{new}" if part else new
@@ -2317,6 +2457,11 @@ class StudioProject:
                         calc.dimension_map[d_key] = new_pref
         for val in entity.validations:
             if not part:
+                if val.kind == "parent_date":
+                    if val.target == old:
+                        val.target = new
+                    if val.column == old:
+                        val.column = new
                 if val.kind in ("compare", "overlap"):
                     if val.target == old:
                         val.target = new
@@ -2340,6 +2485,14 @@ class StudioProject:
                         ref_f, remote_f = val.other.split(".", 1)
                         if ref_f in ref_names and remote_f == old:
                             val.other = f"{ref_f}.{new}"
+            for child in self.entities:
+                links = {item.name for item in child.fields if item.kind == "Ref" and item.target == entity.name}
+                for rule in child.calculations:
+                    if rule.kind == "parent_rollup" and rule.parent_ref in links and rule.target == old:
+                        rule.target = new
+                for rule in child.validations:
+                    if rule.kind == "parent_date" and rule.column in links and rule.other == old:
+                        rule.other = new
         if not part and entity.form is not None:
             _rename_form_field(entity.form.items, old, new)
         for reg in self.registers:
@@ -2506,6 +2659,20 @@ class StudioProject:
         self.validate_table_part_renames(self.table_part_renames)
         entities = {entity.name: entity for entity in self.entities}
         imports = {"ERPApplication"}
+        rollups: dict[str, list[str]] = {}
+        derived: dict[str, set[str]] = {}
+        for child in self.entities:
+            for rule in child.calculations:
+                if rule.kind != "parent_rollup":
+                    continue
+                (parent, target), expression = parent_rollup_source(child, rule, entities)
+                fields = derived.setdefault(parent, set())
+                if target in fields:
+                    raise ValueError(f"{parent}.{target}: выберите отдельное поле для каждого итога.")
+                fields.add(target)
+                rollups.setdefault(child.name, []).append(expression)
+        if rollups:
+            imports.add("ParentRollup")
         blocks = []
         block_spans: dict[int, StudioSourceSpan] = {}
         registers = {item.name: item for item in self.registers}
@@ -2517,6 +2684,15 @@ class StudioProject:
             imports.update((base, decorator))
             lines = [f"@{decorator}", f"class {entity.name}({base}):",
                      f"    __verbose_name__ = {entity.label!r}"]
+            derived_fields = derived.get(entity.name, set())
+            if derived_fields:
+                lines.append(f"    __derived_fields__ = {tuple(sorted(derived_fields))!r}")
+            if entity.name in rollups:
+                lines.extend(("    __parent_rollups__ = (", *(f"        {item}," for item in rollups[entity.name]), "    )"))
+            for rule in entity.calculations:
+                local_field = rule.left if rule.kind == "parent_rollup" else rule.target
+                if local_field in derived_fields:
+                    raise ValueError(f"{entity.name}.{local_field}: используйте отдельное поле для вычисления итога.")
             if entity.section:
                 lines.append(f"    __section__ = {entity.section!r}")
             if entity.check_sequence:
@@ -2607,8 +2783,9 @@ class StudioProject:
                     if item.kind != "Ref" or not item.create_from.strip() or source is None:
                         raise ValueError(f"{entity.label}: настройте команду создания для «{item.label}».")
                     validate_basis_tables(entity, source, item)
+                source_field = replace(item, read_only=True, default="0") if item.name in derived_fields else item
                 lines.append(
-                    "    " + field_source(item, entity.name, names, imports, entities=entities, siblings=entity.fields)
+                    "    " + field_source(source_field, entity.name, names, imports, entities=entities, siblings=entity.fields)
                 )
             field_roles = {item.name: tuple(item.write_roles) for item in entity.fields if item.write_roles is not None}
             field_roles.update({
@@ -3330,22 +3507,16 @@ class StudioProject:
         from decui.cli import STARTER_GITIGNORE
 
         tests = directory / "test_app.py"
-        readme = directory / "README.md"
-        description = directory / DESCRIPTION_FILENAME
+        readme = directory / DESCRIPTION_FILENAME
         gitignore = directory / ".gitignore"
         spec = directory / f"{self.app_id}.decui.json"
-        for path in (tests, readme, description, gitignore, spec):
+        for path in (tests, readme, gitignore, spec):
             if path.exists():
                 raise FileExistsError(f"Файл уже существует: {path}")
         entry = self.export(directory)
         tests.write_text(self.smoke_test_source(), encoding="utf-8")
-        with description.open("x", encoding="utf-8") as file:
-            file.write(self.describe())
         readme.write_text(
-            f"# {self.title}\n\n"
-            "Проект сгенерирован в **DECUI Studio**.\n\n"
-            f"Пояснительная записка — `{DESCRIPTION_FILENAME}`.\n\n"
-            "## Команды\n\n"
+            self.describe() + "\n## Запуск проекта из DECUI Studio\n\n"
             "```bash\n"
             "decui check\n"
             "decui test -q\n"
