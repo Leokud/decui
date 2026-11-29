@@ -1567,7 +1567,7 @@ class AutoForm(QScrollArea):
         if not self._validate_all():
             return False
         try:
-            self._db.save(self._entity)
+            self._db.save(self._entity, _draft_only=True)
             self._show_save_message()
             self._populate_widgets()
             self._mark_clean()

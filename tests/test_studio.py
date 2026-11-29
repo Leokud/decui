@@ -160,17 +160,26 @@ assert get_latest(db, PriceHistory, product=product.id)['price'] == Decimal('12.
 invoice = Invoice(Items=[{'product': product.id, 'quantity': 3, 'price': Decimal('12.50')}])
 form = AutoForm(Invoice, db)
 form.load_entity(invoice)
+assert form._save()
+stale_draft = db.get(Invoice, invoice.id)
 assert form._run_post()
 assert db.get(Invoice, invoice.id).is_posted
 assert WarehouseBalances().execute(db) == [{'product': 'Бумага', 'quantity': 3}]
 row = form._tab_widgets['Items']._table.cellWidget(0, 1)
 row.setValue(7)
+QMessageBox.critical = lambda *args: None
+assert not form._save()
+assert db.get(Invoice, invoice.id).Items[0]['quantity'] == 3
+assert get_balance(db, Stock)[0]['quantity'] == 3
+stale_form = AutoForm(Invoice, db)
+stale_form.load_entity(stale_draft)
+assert not stale_form._save()
+assert db.get(Invoice, invoice.id).is_posted
 original_write = Invoice.write_movements
 def broken_write(self, database):
     original_write(self, database)
     raise RuntimeError('movement failed')
 Invoice.write_movements = broken_write
-QMessageBox.critical = lambda *args: None
 assert not form._run_post()
 assert db.get(Invoice, invoice.id).Items[0]['quantity'] == 3
 assert get_balance(db, Stock)[0]['quantity'] == 3
@@ -209,7 +218,7 @@ def test_studio_movement_editor_maps_typed_fields_and_roundtrips(tmp_path):
     def fill_dialog():
         dialog = app.activeModalWidget()
         register, source, direction = dialog.findChildren(QComboBox)[:3]
-        register.setCurrentText("Stock")
+        register.setCurrentIndex(register.findData("Stock"))
         source.setCurrentIndex(source.findData("Items"))
         direction.setCurrentText("Расход")
         table = dialog.findChild(QTableWidget)
@@ -223,6 +232,7 @@ def test_studio_movement_editor_maps_typed_fields_and_roundtrips(tmp_path):
     window._edit_movement(-1)
     movement = window.current.movements[0]
     assert not movement.income
+    assert movement.register == "Stock"
     assert movement.mapping == {"product": "row:product", "quantity": "row:quantity"}
     path = tmp_path / "warehouse.decui.json"
     window.project.write(path)
@@ -1159,8 +1169,8 @@ def test_studio_column_migration_from_dialog_survives_export(tmp_path):
             owner = table.cellWidget(0, 0)
             target = table.cellWidget(0, 2)
             assert isinstance(owner, QComboBox) and isinstance(target, QComboBox)
-            owner.setCurrentText(owner_name)
-            target.setCurrentText(new_name)
+            owner.setCurrentIndex(owner.findData(owner_name))
+            target.setCurrentIndex(target.findData(new_name))
             table.item(0, 1).setText(old_name)
             observations.append(target.currentText())
             dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
@@ -1172,7 +1182,10 @@ def test_studio_column_migration_from_dialog_survives_export(tmp_path):
     window._edit_column_renames()
     QTimer.singleShot(0, lambda: configure("SalesOrder", "PreviousLines", "Lines"))
     window._edit_column_renames(table_parts=True)
-    assert observations == ["ordered_qty", "Lines"]
+    order = next(entity for entity in window.project.entities if entity.name == "SalesOrder")
+    lines = order.table_parts[0]
+    qty = next(field for field in lines.fields if field.name == "ordered_qty")
+    assert observations == [f"{qty.label} (ordered_qty)", f"{lines.label} (Lines)"]
     path = tmp_path / "orders.decui.json"
     window.project.write(path)
     project = StudioProject.read(path)
@@ -1507,7 +1520,7 @@ def test_studio_dependent_ref_editor_roundtrip_export_and_validation(tmp_path):
     import json
 
     from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLineEdit
+    from PySide6.QtWidgets import QApplication, QComboBox, QDialogButtonBox, QLineEdit
 
     from decui.studio import StudioWindow
     from decui.studio_project import StudioEntity
@@ -1521,7 +1534,8 @@ def test_studio_dependent_ref_editor_roundtrip_export_and_validation(tmp_path):
         ]),
         StudioEntity("Order", "Заказы", kind="Документ", fields=[
             StudioField("buyer", "Покупатель", "Ref", target="Buyer"),
-            StudioField("address", "Доставка", "Ref", target="Address"),
+            StudioField("address", "Доставка", "Ref", target="Address", representation_field="owner", auto_fill="owner"),
+            StudioField("owner", "Владелец", "Ref", target="Buyer"),
         ]),
     ])
     window._load_project()
@@ -1535,18 +1549,29 @@ def test_studio_dependent_ref_editor_roundtrip_export_and_validation(tmp_path):
     legacy_path.write_text(json.dumps(raw), encoding="utf-8")
     assert StudioProject.read(legacy_path) == window.project
 
+    saved_choices = []
+
     def fill_filter():
         dialog = app.activeModalWidget()
+        saved_choices.extend(
+            (box.currentText(), box.currentData())
+            for box in dialog.findChildren(QComboBox) if box.isEditable() and box.findData("owner") >= 0
+        )
         dialog.findChild(QLineEdit, "field_choice_filter").setText("owner=buyer")
         dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
 
     QTimer.singleShot(0, fill_filter)
     window._field_dialog(1)
     project = window.project
+    assert saved_choices == [("Владелец (owner)", "owner")] * 2
+    assert project.entities[2].fields[1].representation_field == "owner"
+    assert project.entities[2].fields[1].auto_fill == "owner"
     assert project.entities[2].fields[1].choice_filter == {"owner": "buyer"}
     address, order = project.entities[1:]
     address.fields[0].name = "customer"
     project.rename_field_references(address, "", "owner", "customer")
+    order.fields[2].name = "customer"
+    project.rename_field_references(order, "", "owner", "customer")
     order.fields[0].name = "client"
     project.rename_field_references(order, "", "buyer", "client")
     assert order.fields[1].choice_filter == {"customer": "client"}
@@ -2604,6 +2629,52 @@ def test_studio_codegen_choice_codes_multiline_calls_init_omission_and_roundtrip
     assert imported_checklist.print_form is not None and imported_checklist.print_form.title == "Карточка документа"
 
 
+def test_studio_formula_shows_labels_and_preserves_identifiers_and_literals(monkeypatch):
+    from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QFormLayout
+
+    from decui.studio_project import StudioCalculation, StudioEntity, StudioTablePart
+    from decui.studio_tools import CalculationsValidationsDialog
+
+    app = QApplication.instance() or QApplication([])
+    entity = StudioEntity("Repair", "Ремонты", kind="Документ", table_parts=[
+        StudioTablePart("Parts", "Использованные запчасти", [
+            StudioField("qty", "Количество", "Integer"),
+            StudioField("price", "Цена", "Decimal"),
+            StudioField("amount", "Сумма", "Decimal"),
+        ]),
+    ], calculations=[
+        StudioCalculation("Parts.amount", "row_formula", "Parts", "qty", "*", "price"),
+    ])
+    dialog = CalculationsValidationsDialog(None, entity, StudioProject(entities=[entity]))
+    expected_text = iter(("Цена (price)", "Цена (price)", "12.50"))
+
+    def edit_formula(modal):
+        form = modal.layout()
+        assert isinstance(form, QFormLayout)
+        labels = {}
+        for combo in modal.findChildren(QComboBox):
+            labels[form.labelForField(combo).text()] = combo
+        assert labels["Таблица"].currentText() == "Использованные запчасти (Parts)"
+        assert labels["Целевая колонка"].currentText() == "Сумма (amount)"
+        assert labels["Левый операнд"].currentText() == "Количество (qty)"
+        operand = labels["Правый операнд / число"]
+        assert operand.currentText() == next(expected_text)
+        if dialog.result_calculations[0].operator == "+":
+            operand.setEditText(" 12.50 ")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", edit_formula)
+    dialog._open_calc_dialog("row_formula", row=0)
+    assert dialog.result_calculations[0].right == "price"
+    dialog.result_calculations[0].operator = "+"
+    dialog._open_calc_dialog("row_formula", row=0)
+    assert dialog.result_calculations[0].right == "12.50"
+    dialog._open_calc_dialog("row_formula", row=0)
+    assert dialog.result_calculations[0].right == "12.50"
+    dialog.close()
+    app.processEvents()
+
+
 def test_studio_ui_polish_entity_cards_theme_sync_status_pills_and_rule_editing():
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication, QComboBox, QDialogButtonBox, QLineEdit
@@ -3429,6 +3500,15 @@ def test_temporal_field_types_and_calendar_popups(tmp_path):
         QTimer.singleShot(0, inspect_seed_dialog)
         window._edit_seed(0)
         assert seen_seed_widgets == [(QDateEdit, True), (QDateTimeEdit, True), (QTimeEdit, False)]
+        assert window.project.initial_data[0].values == {
+            "title": "Встреча", "day": "2026-11-29", "starts_at": "2026-11-29T14:30", "at_time": "14:30",
+        }
+        path = tmp_path / "legacy.decui.json"
+        path.write_text(window.project.to_json().replace('"2026-11-29"', '"2026-11-29T00:00"')
+                        .replace('"14:30"', '"2000-01-01T14:30"'), encoding="utf-8")
+        restored = StudioProject.read(path)
+        assert restored.initial_data == window.project.initial_data
+        assert restored.source() == window.project.source()
     finally:
         window.saved = repr(window.project)
         window._dirty = False
@@ -3534,3 +3614,147 @@ def test_initial_data_orders_income_before_expense_movements(tmp_path):
     part = db.filter(module.Part, name="Фильтр")[0]
     rows = get_balance(db, module.Stock, part=part.id)
     assert rows[0]["qty"] == 2
+
+
+def test_studio_source_sync_preserves_seeds_temporal_defaults_and_movements(tmp_path):
+    from PySide6.QtWidgets import QApplication
+
+    from decui.studio import StudioWindow
+    from decui.studio_project import StudioValidation, invoice_template
+
+    app = QApplication.instance() or QApplication([])
+    window = StudioWindow()
+    project = invoice_template()
+    product, invoice = project.entities
+    product.fields.extend([
+        StudioField("day", "День", "Date", default="today"),
+        StudioField("moment", "Момент", "DateTime", default="now"),
+        StudioField("slot", "Время", "Time", default="now"),
+    ])
+    invoice.movements[0].income = False
+    invoice.validations.append(StudioValidation(kind="balance", register="Stock", resource="quantity"))
+    window.project = project
+    window.saved = repr(project)
+    window._load_project()
+    try:
+        window.source_edit_check.setChecked(True)
+        source = window.source.toPlainText().replace("String('Название'", "String('Наименование'")
+        window.source.setPlainText(source + "\n# Комментарий\n")
+        assert window._apply_source_to_project(), window.console.toPlainText()
+        assert window.project.entities[0].fields[0].label == "Наименование"
+        assert window.project.initial_data == project.initial_data
+        assert [field.default for field in window.project.entities[0].fields[-3:]] == ["today", "now", "now"]
+        assert window.project.entities[1].movements == invoice.movements
+        assert window.project.entities[1].validations == invoice.validations
+
+        source = window.project.source()
+        window.source.setPlainText(source.replace("name: String = String('Наименование'", "title: String = String('Наименование'"))
+        assert not window._apply_source_to_project()
+        assert "Начальная запись «paper»: поле «name» не найдено" in window.console.toPlainText()
+        assert window.project.initial_data == project.initial_data
+
+        # Edited methods survive as Python code, including their imports.
+        source = source.replace("movements: list[Movement] = []", "movements: list[Movement] = list()")
+        window.source.setPlainText(source)
+        assert window._apply_source_to_project(), window.console.toPlainText()
+        entry = window.project.export(tmp_path)
+        program = """
+from app import Invoice, Product, Stock, _seed_initial_data
+from decui import Database, get_balance
+from decui.movement import write_movements, Movement
+
+db = Database.memory()
+assert db.initialize(_seed_initial_data)
+paper = db.filter(Product, name='Бумага А4')[0]
+invoice = db.save(Invoice(Items=[{'product': paper.id, 'quantity': 2}]))
+try:
+    db.post(invoice)
+except ValueError:
+    pass
+else:
+    raise AssertionError('Расход без остатка должен быть запрещён')
+assert not db.get(Invoice, invoice.id).is_posted
+
+write_movements(db, [Movement(Stock, dimensions={'product': paper.id}, resources={'quantity': 5})])
+db.post(invoice)
+assert get_balance(db, Stock, product=paper.id)[0]['quantity'] == 3
+"""
+        result = subprocess.run([sys.executable, "-c", program], cwd=entry.parent,
+                                capture_output=True, text=True, timeout=15, check=False)
+        assert result.returncode == 0, result.stdout + result.stderr
+    finally:
+        window.saved = repr(window.project)
+        window._dirty = False
+        window.close()
+        app.processEvents()
+
+
+def test_studio_report_preview_date_filters_and_choice_labels(tmp_path):
+    from PySide6.QtCore import QDate
+    from PySide6.QtWidgets import QApplication
+
+    from decui.studio_project import StudioEntity, StudioSeed
+    from decui.studio_tools import ReportPreviewDialog
+
+    app = QApplication.instance() or QApplication([])
+    project = StudioProject(
+        entities=[StudioEntity("Request", "Заявки", fields=[
+            StudioField("day", "День", "Date"),
+            StudioField("decision", "Решение", "Choice", choices="APPROVED: Утверждён, DENIED: Отклонён"),
+            StudioField("tags", "Метки", "Choice", choices="A: Срочно, B: Важно", multi=True),
+        ])],
+        initial_data=[
+            StudioSeed("approved", "Request", {"day": "2021-01-01", "decision": "APPROVED", "tags": "A|B"}),
+            StudioSeed("denied", "Request", {"day": "2022-02-02", "decision": "DENIED"}),
+        ],
+        reports=[StudioReport(
+            "Journal", "Журнал", "Request", ["decision", "tags"],
+            date_filter="day", choice_filter_field="decision", order_by="day",
+            row_styles=[{"field": "decision", "value": "APPROVED", "style": "completed"}],
+        )],
+    )
+    preview = ReportPreviewDialog(None, project, "Journal")
+    try:
+        assert preview.table.rowCount() == 2, preview.summary.text()
+        preview.run_btn.click()
+        assert preview.table.rowCount() == 2
+        assert preview.table.item(0, 0).text() == "Утверждён"
+        assert preview.table.item(0, 0).font().strikeOut()
+        assert preview.table.item(0, 1).text() == "Срочно, Важно"
+
+        start = preview._param_widgets["date_from"][1]
+        start.date_edit.setDate(QDate(2022, 2, 2))
+        start.checkbox.setChecked(True)
+        preview.run_btn.click()
+        assert preview.table.rowCount() == 1
+        assert preview.table.item(0, 0).text() == "Отклонён"
+        start.checkbox.setChecked(False)
+        choice = preview._param_widgets["filter_choice"][1]
+        assert choice.itemText(choice.findData("APPROVED")) == "Утверждён"
+        choice.setCurrentIndex(choice.findData("APPROVED"))
+        preview.run_btn.click()
+        assert preview.table.rowCount() == 1
+        assert preview.table.item(0, 0).text() == "Утверждён"
+    finally:
+        preview.close()
+        app.processEvents()
+
+    entry = project.export(tmp_path)
+    program = """
+from PySide6.QtWidgets import QApplication
+from app import Journal, _seed_initial_data
+from decui import Database
+from decui.ui.report_view import ReportView
+
+app = QApplication([])
+db = Database.memory()
+assert db.initialize(_seed_initial_data)
+view = ReportView(Journal, db)
+view._generate()
+model = view._table.model()
+assert model.data(model.index(0, 0)) == 'Утверждён'
+assert model.data(model.index(0, 1)) == 'Срочно, Важно'
+"""
+    result = subprocess.run([sys.executable, "-c", program], cwd=entry.parent,
+                            capture_output=True, text=True, timeout=15, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr

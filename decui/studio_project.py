@@ -1564,6 +1564,14 @@ def entity_report_source(
     lines.append(f"        records = db.filter({config.entity}{ordering}{include_tp}, **filters)")
 
     references = tuple(col for col in config.columns if fields[col].kind == "Ref")
+    choices = tuple(col for col in config.columns if fields[col].kind == "Choice")
+    if choices:
+        imports.add("Choice")
+        lines.append("        choice_fields = {")
+        for col in choices:
+            owner = f"{config.entity}.{config.table_part}.fields[{col!r}]" if col in row_fields else f"{config.entity}.{col}"
+            lines.append(f"            {col!r}: {owner},")
+        lines.append("        }")
     styled_references = tuple(
         rule["field"] for rule in config.row_styles if fields[rule["field"]].kind == "Ref"
     )
@@ -1624,12 +1632,16 @@ def entity_report_source(
         lines.append(
             f"{indent}row: dict[str, object] = {{name: getattr(record, name) for name in {config.columns!r}}}"
         )
-    if references:
-        default_refs = tuple(name for name in config.group_by if name in references)
+    coded_columns = references + choices
+    if coded_columns:
+        default_groups = tuple(name for name in config.group_by if name in coded_columns)
         lines.extend((
-            f"{indent}group_refs = {tuple(references)!r} if self._interactive_grouping else {default_refs!r}",
-            f"{indent}if group_refs:",
-            f"{indent}    row['_group_keys'] = {{name: row[name] for name in group_refs}}",
+            f"{indent}group_fields = {coded_columns!r} if self._interactive_grouping else {default_groups!r}",
+            f"{indent}if group_fields:",
+            f"{indent}    row['_group_keys'] = {{name: row[name] for name in group_fields}}",
+        ))
+    if references:
+        lines.extend((
             f"{indent}for name in {references!r}:",
             f"{indent}    value = row[name]",
             f"{indent}    if isinstance(value, int):",
@@ -1670,6 +1682,14 @@ def entity_report_source(
             f"            known = [row for row in rows if row.get({sort_field!r}) is not None]",
             f"            known.sort(key=lambda row: row[{sort_field!r}], reverse={reverse_flag})",
             f"            rows = known + [row for row in rows if row.get({sort_field!r}) is None]",
+        ))
+    if choices:
+        lines.extend((
+            "        for row in rows:",
+            "            for name, choice in choice_fields.items():",
+            "                value = row[name]",
+            "                if isinstance(choice, Choice) and isinstance(value, str):",
+            "                    row[name] = choice.format_display(value)",
         ))
     lines.append("        return rows")
     return "\n".join(lines)
@@ -2088,6 +2108,7 @@ class StudioReminder:
 
 def initial_data_source(
     seeds: list[StudioSeed], entities: list[StudioEntity], imports: set[str],
+    *, check_required: bool = False,
 ) -> str:
     if not seeds:
         return ""
@@ -2151,6 +2172,10 @@ def initial_data_source(
                     raise ValueError(f"{label}: проверьте значение поля «{item.label}».") from exc
                 expression = repr(raw)
             values_code.append(f"{name!r}: {expression}")
+        if check_required:
+            for item in fields:
+                if item.required and not item.default and not values.get(item.name):
+                    raise ValueError(f"{label}: заполните обязательное поле «{item.label}».")
         return "{" + ", ".join(values_code) + "}"
 
     for record in seeds:
@@ -2161,7 +2186,8 @@ def initial_data_source(
         header = list(entity.fields)
         if entity.kind == "Документ":
             header.append(StudioField("date", "Дата", "DateTime"))
-        arguments = [f"**{values_source(record.values, header, label, dependencies)}"] if record.values else []
+        values_code = values_source(record.values, header, label, dependencies)
+        arguments = [f"**{values_code}"] if record.values else []
         parts = {item.name: item.fields for item in entity.table_parts}
         for part, rows in record.tables.items():
             if part not in parts:
@@ -2194,6 +2220,19 @@ def initial_data_source(
         else:
             lines.append(f"    {action}")
     return "\n".join(lines)
+
+
+def _normalize_seed_dates(values: dict[str, str], fields: list[StudioField]) -> None:
+    """Recover date and time values saved as timestamps by older Studio versions."""
+    for field in fields:
+        raw = values.get(field.name)
+        if not isinstance(raw, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", raw):
+            continue
+        day, time = raw.split("T")
+        if field.kind == "Date" and time == "00:00":
+            values[field.name] = day
+        elif field.kind == "Time" and day == "2000-01-01":
+            values[field.name] = time
 
 
 def _rename_key[Value](mapping: dict[str, Value], old: str, new: str) -> None:
@@ -2584,7 +2623,7 @@ class StudioProject:
     def from_dict(cls, raw: dict[str, object]) -> StudioProject:
         if raw.get("version", 1) != 1:
             raise ValueError("Версия проекта не поддерживается.")
-        return cls(
+        project = cls(
             title=str(raw["title"]), app_id=str(raw["app_id"]), logic=str(raw.get("logic", "")),
             imports=str(raw.get("imports", "")),
             preview_role=str(raw.get("preview_role", "")),
@@ -2623,6 +2662,15 @@ class StudioProject:
                 for item in raw["entities"]  # type: ignore[attr-defined]
             ],
         )
+        entities = {entity.name: entity for entity in project.entities}
+        for seed in project.initial_data:
+            if (entity := entities.get(seed.entity)) is None:
+                continue
+            _normalize_seed_dates(seed.values, entity.fields)
+            for part in entity.table_parts:
+                for row in seed.tables.get(part.name, []):
+                    _normalize_seed_dates(row, part.fields)
+        return project
 
     @classmethod
     def read(cls, path: Path) -> StudioProject:

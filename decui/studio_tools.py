@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import datetime
 import json
 import math
 import os
@@ -60,6 +59,7 @@ from decui.studio_project import (
     StudioField,
     StudioProject,
     StudioReminder,
+    StudioRegister,
     StudioReport,
     StudioValidation,
     entity_report_fields,
@@ -73,6 +73,7 @@ from decui.studio_project import (
 )
 from decui.ui.chart import BarChart
 from decui.ui.form import FieldLayout
+from decui.ui.report_view import _OptionalDateWidget
 
 ENTITY_SNIPPETS: tuple[tuple[str, str], ...] = (
     (
@@ -151,6 +152,31 @@ LOGIC_SNIPPETS: tuple[tuple[str, str], ...] = (
         "define_role('manager', ['edit_price', 'view_report'])",
     ),
 )
+
+
+def editable_choice_value(box: QComboBox) -> str:
+    """Read the selected identifier or the value typed into an editable combo."""
+    index = box.currentIndex()
+    text = box.currentText()
+    if index >= 0 and text == box.itemText(index):
+        value = box.itemData(index)
+        if isinstance(value, str):
+            return value
+    return text.strip()
+
+
+def set_editable_choice_value(box: QComboBox, value: str) -> None:
+    """Select a stored identifier or restore an editable literal."""
+    index = box.findData(value)
+    box.setCurrentIndex(index)
+    if index < 0:
+        box.setEditText(value)
+
+
+def register_choice_label(register: StudioRegister) -> str:
+    """Display a register kind alongside its Python name."""
+    kind = "Регистр сведений" if register.kind == "Сведения" else "Регистр накопления"
+    return f"{kind} ({register.name})"
 
 
 def _compatible_target_fields(
@@ -1499,7 +1525,7 @@ class CalculationsValidationsDialog(QDialog):
                 return
             part_box = QComboBox()
             for p in self._entity.table_parts:
-                part_box.addItem(p.label, p.name)
+                part_box.addItem(f"{p.label} ({p.name})", p.name)
             target_box, left_box, op_box, right_edit = QComboBox(), QComboBox(), QComboBox(), QComboBox()
             right_edit.setEditable(True)
             op_box.addItems(["*", "+", "-", "/"])
@@ -1510,9 +1536,9 @@ class CalculationsValidationsDialog(QDialog):
                 for box in (target_box, left_box, right_edit):
                     box.clear()
                 for f in nums:
-                    target_box.addItem(f.label, f.name)
-                    left_box.addItem(f.label, f.name)
-                    right_edit.addItem(f.name)
+                    target_box.addItem(f"{f.label} ({f.name})", f.name)
+                    left_box.addItem(f"{f.label} ({f.name})", f.name)
+                    right_edit.addItem(f"{f.label} ({f.name})", f.name)
 
             part_box.currentIndexChanged.connect(load_cols)
             if existing is not None:
@@ -1523,7 +1549,7 @@ class CalculationsValidationsDialog(QDialog):
                 target_box.setCurrentIndex(max(0, target_box.findData(t_col or existing.target)))
                 left_box.setCurrentIndex(max(0, left_box.findData(existing.left)))
                 op_box.setCurrentText(existing.operator)
-                right_edit.setCurrentText(existing.right)
+                set_editable_choice_value(right_edit, existing.right)
             form.addRow("Таблица", part_box)
             form.addRow("Целевая колонка", target_box)
             form.addRow("Левый операнд", left_box)
@@ -1541,7 +1567,7 @@ class CalculationsValidationsDialog(QDialog):
                     source_part=p_name,
                     left=left_box.currentData(),
                     operator=op_box.currentText(),
-                    right=right_edit.currentText().strip(),
+                    right=editable_choice_value(right_edit),
                 )
         elif kind == "table_total":
             if not self._entity.table_parts:
@@ -1555,7 +1581,7 @@ class CalculationsValidationsDialog(QDialog):
             for f in nums_hdr:
                 target_box.addItem(f"{f.label} ({f.name})", f.name)
             for p in self._entity.table_parts:
-                part_box.addItem(p.label, p.name)
+                part_box.addItem(f"{p.label} ({p.name})", p.name)
             op_box.addItems(["sum", "avg", "count", "min", "max"])
 
             def load_part_cols() -> None:
@@ -1598,14 +1624,14 @@ class CalculationsValidationsDialog(QDialog):
             right_edit.setEditable(True)
             op_box.addItems(["*", "+", "-", "/"])
             for f in nums_hdr:
-                target_box.addItem(f.label, f.name)
-                left_box.addItem(f.label, f.name)
-                right_edit.addItem(f.name)
+                target_box.addItem(f"{f.label} ({f.name})", f.name)
+                left_box.addItem(f"{f.label} ({f.name})", f.name)
+                right_edit.addItem(f"{f.label} ({f.name})", f.name)
             if existing is not None:
                 target_box.setCurrentIndex(max(0, target_box.findData(existing.target)))
                 left_box.setCurrentIndex(max(0, left_box.findData(existing.left)))
                 op_box.setCurrentText(existing.operator)
-                right_edit.setCurrentText(existing.right)
+                set_editable_choice_value(right_edit, existing.right)
             form.addRow("Целевое поле", target_box)
             form.addRow("Левый операнд", left_box)
             form.addRow("Операция", op_box)
@@ -1620,7 +1646,7 @@ class CalculationsValidationsDialog(QDialog):
                     kind="header_formula",
                     left=left_box.currentData(),
                     operator=op_box.currentText(),
-                    right=right_edit.currentText().strip(),
+                    right=editable_choice_value(right_edit),
                 )
         elif kind == "lookup":
             info_regs = [r for r in self._project.registers if r.kind == "Сведения"]
@@ -1631,16 +1657,16 @@ class CalculationsValidationsDialog(QDialog):
             only_empty = QCheckBox("Заполнять только если поле пустое / 0")
             only_empty.setChecked(existing.only_if_empty if existing is not None else True)
             for r in info_regs:
-                reg_box.addItem(r.name, r.name)
+                reg_box.addItem(register_choice_label(r), r.name)
             part_box.addItem("Шапка объекта", "")
             for p in self._entity.table_parts:
-                part_box.addItem(f"Таблица · {p.label}", p.name)
+                part_box.addItem(f"Таблица · {p.label} ({p.name})", p.name)
             date_box.addItem("Без даты (самая последняя)", "")
             if self._entity.kind == "Документ":
                 date_box.addItem("Дата документа (date)", "date")
             for f in self._entity.fields:
                 if f.kind in ("Date", "DateTime"):
-                    date_box.addItem(f.label, f.name)
+                    date_box.addItem(f"{f.label} ({f.name})", f.name)
 
             dim_table = QTableWidget(0, 2)
             dim_table.setHorizontalHeaderLabels(["Измерение регистра", "Поле источника"])
@@ -1659,22 +1685,22 @@ class CalculationsValidationsDialog(QDialog):
                 if p_name:
                     part = next(p for p in self._entity.table_parts if p.name == p_name)
                     for f in part.fields:
-                        target_box.addItem(f.label, f"{p_name}.{f.name}")
+                        target_box.addItem(f"{f.label} ({f.name})", f"{p_name}.{f.name}")
                 else:
                     for f in self._entity.fields:
-                        target_box.addItem(f.label, f.name)
+                        target_box.addItem(f"{f.label} ({f.name})", f.name)
                 avail = movement_fields(self._entity, p_name)
                 dims = [m for m in reg.members if m.kind == "Измерение"]
                 dim_table.setRowCount(len(dims))
                 dim_combos.clear()
                 for idx, m in enumerate(dims):
-                    dim_table.setItem(idx, 0, QTableWidgetItem(m.label))
+                    dim_table.setItem(idx, 0, QTableWidgetItem(f"{m.label} ({m.name})"))
                     box = QComboBox()
                     box.addItem("Не задавать", "")
                     for fk, fdef in avail.items():
                         if movement_compatible(m, fdef):
                             origin = "Строка" if fk.startswith("row:") else "Шапка"
-                            box.addItem(f"{origin} · {fdef.label}", fk)
+                            box.addItem(f"{origin} · {fdef.label} ({fdef.name})", fk)
                     if existing is not None and m.name in existing.dimension_map:
                         box.setCurrentIndex(max(0, box.findData(existing.dimension_map[m.name])))
                     dim_table.setCellWidget(idx, 1, box)
@@ -1742,7 +1768,7 @@ class CalculationsValidationsDialog(QDialog):
         message = QLineEdit(existing.notification if existing else "")
         message.setPlaceholderText("Пусто — без уведомления")
         for field, parent in links.values():
-            link.addItem(f"{field.label} → {parent.label}", field.name)
+            link.addItem(f"{field.label} ({field.name}) → {parent.label} ({parent.name})", field.name)
         for key, label in PARENT_ROLLUP_OPERATIONS.items():
             operation.addItem(label, key)
         form.addRow("Ссылка на родителя", link)
@@ -1756,7 +1782,7 @@ class CalculationsValidationsDialog(QDialog):
             previous = target.currentData()
             target.clear()
             for item in numeric_fields(links[link.currentData()][1]):
-                target.addItem(item.label, item.name)
+                target.addItem(f"{item.label} ({item.name})", item.name)
             target.setCurrentIndex(max(0, target.findData(previous)))
 
         def load_status() -> None:
@@ -1779,7 +1805,7 @@ class CalculationsValidationsDialog(QDialog):
             source.clear()
             fields = studio_status_fields(self._entity) if kind == "percent" else numeric_fields(self._entity)
             for item in fields:
-                source.addItem(item.label, item.name)
+                source.addItem(f"{item.label} ({item.name})", item.name)
             form.setRowVisible(source, kind != "count")
             form.setRowVisible(status, kind == "percent")
             form.setRowVisible(message, kind == "percent")
@@ -1844,7 +1870,7 @@ class CalculationsValidationsDialog(QDialog):
                 return
             part_box = QComboBox()
             for p in self._entity.table_parts:
-                part_box.addItem(p.label, p.name)
+                part_box.addItem(f"{p.label} ({p.name})", p.name)
             if existing is not None:
                 part_box.setCurrentIndex(max(0, part_box.findData(existing.target)))
             form.addRow("Таблица", part_box)
@@ -1854,7 +1880,7 @@ class CalculationsValidationsDialog(QDialog):
                     part = next(p for p in self._entity.table_parts if p.name == part_box.currentData())
                     col_box.clear()
                     for f in part.fields:
-                        col_box.addItem(f.label, f.name)
+                        col_box.addItem(f"{f.label} ({f.name})", f.name)
 
                 part_box.currentIndexChanged.connect(load_cols)
                 load_cols()
@@ -1884,16 +1910,18 @@ class CalculationsValidationsDialog(QDialog):
             other_box = QComboBox()
             other_box.setEditable(True)
             for f in self._entity.fields:
-                other_box.addItem(f.name)
+                other_box.addItem(f"{f.label} ({f.name})", f.name)
                 if f.kind == "Ref":
                     tgt = next((e for e in self._project.entities if e.name == f.target), None)
                     if tgt is not None:
                         for rf in tgt.fields:
-                            other_box.addItem(f"{f.name}.{rf.name}")
+                            other_box.addItem(
+                                f"{f.label} → {rf.label} ({f.name}.{rf.name})", f"{f.name}.{rf.name}",
+                            )
             if existing is not None:
                 field_box.setCurrentIndex(max(0, field_box.findData(existing.target)))
                 op_box.setCurrentText(existing.operator)
-                other_box.setCurrentText(existing.other)
+                set_editable_choice_value(other_box, existing.other)
             form.addRow("Поле", field_box)
             form.addRow("Условие", op_box)
             form.addRow("Другое поле / ref.поле / значение", other_box)
@@ -1902,12 +1930,12 @@ class CalculationsValidationsDialog(QDialog):
             form.addRow(btns)
             btns.accepted.connect(dlg.accept)
             btns.rejected.connect(dlg.reject)
-            if dlg.exec() and field_box.currentData() and other_box.currentText().strip():
+            if dlg.exec() and field_box.currentData() and editable_choice_value(other_box):
                 created_val = StudioValidation(
                     kind="compare",
                     target=field_box.currentData(),
                     operator=op_box.currentText(),
-                    other=other_box.currentText().strip(),
+                    other=editable_choice_value(other_box),
                     message=msg_edit.text().strip(),
                 )
         if created_val is not None:
@@ -1928,16 +1956,16 @@ class CalculationsValidationsDialog(QDialog):
             return None
         link, child, parent, direction = (QComboBox() for _ in range(4))
         for item, owner in links.values():
-            link.addItem(f"{item.label} → {owner.label}", item.name)
+            link.addItem(f"{item.label} ({item.name}) → {owner.label} ({owner.name})", item.name)
         for item in dates:
-            child.addItem(item.label, item.name)
+            child.addItem(f"{item.label} ({item.name})", item.name)
         direction.addItem("Не позже даты родителя", "<=")
         direction.addItem("Не раньше даты родителя", ">=")
 
         def load_parent_dates() -> None:
             parent.clear()
             for item in studio_date_fields(links[link.currentData()][1]):
-                parent.addItem(item.label, item.name)
+                parent.addItem(f"{item.label} ({item.name})", item.name)
 
         link.currentIndexChanged.connect(load_parent_dates)
         if existing:
@@ -1981,7 +2009,7 @@ class CalculationsValidationsDialog(QDialog):
                     mapped.setdefault(movement.register, set()).update(movement.mapping)
             for name in mapped:
                 if any(m.kind == "Ресурс" and m.name in mapped[name] for m in registers[name].members):
-                    first.addItem(name, name)
+                    first.addItem(register_choice_label(registers[name]), name)
             if not first.count():
                 QMessageBox.information(self, "Контроль остатков", "Сначала настройте расходное движение по регистру накопления.")
                 return None
@@ -2126,9 +2154,11 @@ class ReportPreviewDialog(QDialog):
                 result[name] = widget.currentData()
             elif isinstance(widget, QLineEdit):
                 result[name] = widget.text() or None
+            elif isinstance(widget, _OptionalDateWidget):
+                value = widget.value()
+                result[name] = value.isoformat() if value is not None else None
             elif isinstance(widget, QDateEdit):
-                qd = widget.date()
-                result[name] = datetime.date(qd.year(), qd.month(), qd.day()).isoformat()
+                result[name] = widget.date().toPython().isoformat()
             elif isinstance(widget, QCheckBox):
                 result[name] = widget.isChecked()
         return result
@@ -2182,10 +2212,14 @@ class ReportPreviewDialog(QDialog):
                     box.addItem(str(lbl), val)
                 widget = box
             elif ptype == "DateParam":
-                de = QDateEdit(QDate.currentDate())
-                de.setCalendarPopup(True)
-                de.setDisplayFormat("dd.MM.yyyy")
-                widget = de
+                default = meta.get("default")
+                if default is None:
+                    widget = _OptionalDateWidget()
+                else:
+                    de = QDateEdit(QDate.fromString(default, Qt.DateFormat.ISODate))
+                    de.setCalendarPopup(True)
+                    de.setDisplayFormat("dd.MM.yyyy")
+                    widget = de
             elif ptype == "BooleanParam":
                 widget = QCheckBox()
             else:

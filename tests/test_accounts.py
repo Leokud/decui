@@ -553,6 +553,13 @@ for kwargs in ({'private_note': 'Скрытая запись'}, {'order_by': 'pr
         pass
     else:
         raise AssertionError('Hidden field could be queried')
+set_current_account(pricing)
+draft = db.save(Invoice(
+    private_note='Скрытая запись',
+    Items=[{'product': item.id, 'quantity': 4, 'price': Decimal('19.50')}],
+))
+set_current_account(Account('clerk', 'clerk'))
+record = db.get(Invoice, draft.id)
 form = AutoForm(Invoice, db)
 form.load_entity(record)
 assert form._widgets['private_note'].isHidden()
@@ -561,7 +568,7 @@ assert lines._table.isColumnHidden(2)
 lines._table.cellWidget(0, 1).setValue(5)
 assert form._save()
 set_current_account(pricing)
-stored = db.get(Invoice, invoice.id)
+stored = db.get(Invoice, draft.id)
 assert stored.private_note == 'Скрытая запись'
 assert stored.Items[0]['price'] == Decimal('19.50')
 assert stored.Items[0]['quantity'] == 5

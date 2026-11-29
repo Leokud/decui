@@ -1343,7 +1343,8 @@ class Database:
             entity._table_parts_loaded = True
 
     def save(
-        self, entity: TEntity, *, validate: bool = False, _workflow_action: str | None = None, _assigning_workflow: bool = False, _approval_only: bool = False,
+        self, entity: TEntity, *, validate: bool = False, _workflow_action: str | None = None,
+        _assigning_workflow: bool = False, _approval_only: bool = False, _draft_only: bool = False,
     ) -> TEntity:
         """Persist an entity (insert if new, update if existing)."""
         self._check_ready()
@@ -1379,6 +1380,9 @@ class Database:
                         if entity.__owner_field__:
                             raise PermissionError("Запись недоступна для текущего пользователя.")
                         raise ValueError(f"{type(entity).__name__} id={entity._id} not found")
+                was_posted = entity._meta.is_document and not creating and bool(model.posted)
+                if _draft_only and was_posted:
+                    raise ValueError("Документ проведён. Перепроведите его или отмените проведение перед сохранением.")
                 previous_links = {} if creating else {
                     rule.link: getattr(model, rule.link) for rule in entity.__parent_rollups__
                 }
@@ -1407,7 +1411,8 @@ class Database:
                 if owner is not None:
                     entity._data[owner] = saved_owner
                 if entity._meta.is_document and not _approval_only:
-                    was_posted = False if creating else bool(model.posted)
+                    if _draft_only and entity._data.get("posted"):
+                        raise ValueError("Для проведения документа используйте кнопку «Провести».")
                     if bool(entity._data.get("posted")) != was_posted:
                         if self.masked_fields(type(entity)):
                             raise PermissionError("Закрытые реквизиты документа не позволяют провести его.")

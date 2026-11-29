@@ -82,14 +82,17 @@ def run_report_preview(payload: dict[str, Any]) -> dict[str, Any]:
                 ]
             elif isinstance(param, ChoiceParam):
                 meta["choices"] = [[c, lbl] for c, lbl in param.choices]
+            elif isinstance(param, DateParam):
+                default = param.default() if callable(param.default) else param.default
+                if not isinstance(default, datetime.date):
+                    default = datetime.date.today() if param.required else None
+                meta["default"] = default.isoformat() if default is not None else None
+                raw_date = raw_params.get(name, meta["default"])
+                parsed_params[name] = datetime.date.fromisoformat(raw_date) if raw_date else None
             params_meta.append(meta)
 
-            if name in raw_params:
-                val = raw_params[name]
-                if isinstance(param, DateParam) and isinstance(val, str) and val:
-                    parsed_params[name] = datetime.date.fromisoformat(val)
-                else:
-                    parsed_params[name] = val
+            if not isinstance(param, DateParam) and name in raw_params:
+                parsed_params[name] = raw_params[name]
 
         rows = rep_cls().execute(db, **parsed_params)
         columns = [

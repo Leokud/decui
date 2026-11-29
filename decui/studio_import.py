@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import re
 import textwrap
+from copy import deepcopy
 from pathlib import Path
 
 from decui.studio_project import (
@@ -24,6 +25,8 @@ from decui.studio_project import (
     StudioValidation,
     StudioWorkflow,
     identifier,
+    movement_source,
+    movement_validation_source,
 )
 
 _ENTITY_DECORATORS = {
@@ -173,6 +176,12 @@ def _parse_parent_date_rules(method: ast.FunctionDef) -> list[StudioValidation] 
 def _default_to_studio(kind: str, node: ast.AST | None, env: dict[str, object]) -> str:
     if node is None:
         return ""
+    if isinstance(node, ast.Attribute):
+        qualified = ast.unparse(node)
+        if kind == "Date" and qualified in ("date.today", "datetime.date.today"):
+            return "today"
+        if kind == "DateTime" and qualified in ("datetime.now", "datetime.datetime.now"):
+            return "now"
     if isinstance(node, ast.Call):
         name = _call_name(node.func)
         if name == "today" or (isinstance(node.func, ast.Attribute) and node.func.attr == "today"):
@@ -751,6 +760,7 @@ def import_python_project(
     *,
     default_title: str = "Импортированный проект",
     default_app_id: str = "imported-app",
+    previous_project: StudioProject | None = None,
 ) -> tuple[StudioProject, list[str]]:
     """Parse a DECUI Python source file into a StudioProject and summary notes."""
     try:
@@ -770,6 +780,7 @@ def import_python_project(
     reports: list[StudioReport] = []
     reminders: list[StudioReminder] = []
     import_lines: list[str] = []
+    decui_imports: dict[str, None] = {}
     logic_blocks: list[str] = []
     notes: list[str] = []
     entity_form_links: dict[str, str] = {}
@@ -790,6 +801,8 @@ def import_python_project(
     width, height = 1200, 800
     local_accounts = False
     start_target = ""
+    previous_entities = {entity.name: entity for entity in previous_project.entities} if previous_project else {}
+    previous_registers = {register.name: register for register in previous_project.registers} if previous_project else {}
     column_renames: dict[str, dict[str, str]] = {}
     table_part_renames: dict[str, dict[str, str]] = {}
     first_run_fn: str = ""
@@ -840,24 +853,13 @@ def import_python_project(
     for node in tree.body:
         seg = ast.get_source_segment(source, node) or ""
         if isinstance(node, ast.Import):
-            if not any(alias.name == "decui" for alias in node.names):
-                import_lines.append(seg)
+            import_lines.append(seg)
             continue
         if isinstance(node, ast.ImportFrom):
             if node.module in ("__future__", "decui"):
-                # Keep non-core imports from decui only if needed by logic (e.g. QueryReport)
                 if node.module == "decui":
-                    extras = [
-                        alias.name if not alias.asname else f"{alias.name} as {alias.asname}"
-                        for alias in node.names
-                        if alias.name in (
-                            "QueryReport", "StringParam", "IntegerParam", "NumberParam",
-                            "DecimalParam", "BooleanParam", "ChoiceParam", "get_balance",
-                            "get_ledger_balance", "get_records", "get_latest", "get_slice_last",
-                            "set_record", "write_movements", "clear_movements", "define_role",
-                            "LedgerEntry", "BarChart", "celebrate_goal_completed",
-                        ) or alias.asname is not None
-                    ]
+                    extras = [ast.unparse(alias) for alias in node.names if ast.unparse(alias) not in decui_imports]
+                    decui_imports.update(dict.fromkeys(extras))
                     if extras:
                         import_lines.append(f"from decui import {', '.join(extras)}")
                 continue
@@ -924,6 +926,14 @@ def import_python_project(
                 field_write_roles: dict[str, list[str]] = {}
                 field_read_roles: dict[str, list[str]] = {}
                 method_blocks: list[str] = []
+                movements = []
+                previous = previous_entities.get(node.name)
+                original_methods: dict[str, str] = {}
+                if previous is not None and previous.movements:
+                    generated = movement_source(previous, previous_registers) + movement_validation_source(previous, previous_registers, set())
+                    for method in ast.parse(textwrap.dedent("\n".join(generated))).body:
+                        if isinstance(method, ast.FunctionDef):
+                            original_methods[method.name] = ast.dump(method)
 
                 for stmt in node.body:
                     if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
@@ -1033,6 +1043,12 @@ def import_python_project(
                                     part_fields.append(pf)
                         table_parts.append(StudioTablePart(stmt.name, part_label, part_fields))
                     elif isinstance(stmt, ast.FunctionDef):
+                        if previous is not None and stmt.name == "get_movements" and original_methods.get(stmt.name) == ast.dump(stmt):
+                            movements = deepcopy(previous.movements)
+                            continue
+                        if previous is not None and movements and stmt.name == "validate_movements" and original_methods.get(stmt.name) == ast.dump(stmt):
+                            validations.extend(deepcopy(rule) for rule in previous.validations if rule.kind == "balance")
+                            continue
                         if (rules := _parse_parent_date_rules(stmt)) is not None:
                             validations.extend(rules)
                             continue
@@ -1041,7 +1057,7 @@ def import_python_project(
                             if body_str.strip() == "super().__init__(**values)":
                                 continue
                         cmd_dec = next((d for d in stmt.decorator_list if isinstance(d, ast.Call) and _call_name(d.func) in _CMD_DECORATORS), None)
-                        m_seg = textwrap.dedent(ast.get_source_segment(source, stmt) or "")
+                        m_seg = textwrap.dedent(ast.get_source_segment(source, stmt, padded=True) or "")
                         if cmd_dec is not None:
                             lbl = _safe_eval(cmd_dec.args[0], env) if cmd_dec.args else stmt.name
                             commands[stmt.name] = str(lbl)
@@ -1096,6 +1112,7 @@ def import_python_project(
                     list_columns=list_columns,
                     list_order=list_order,
                     commands=commands,
+                    movements=movements,
                     command_roles=command_roles,
                     calculations=calculations,
                     validations=validations,
@@ -1198,7 +1215,7 @@ def import_python_project(
         title=title,
         app_id=app_id,
         entities=entities,
-        imports="\n".join(import_lines),
+        imports="\n".join(dict.fromkeys(import_lines)),
         logic="\n\n\n".join(logic_blocks),
         reports=reports,
         registers=registers,

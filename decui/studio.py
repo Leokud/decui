@@ -146,6 +146,9 @@ from decui.studio_tools import (
     ReportAdvancedDialog,
     ReportPreviewDialog,
     RolesOverviewDialog,
+    editable_choice_value,
+    register_choice_label,
+    set_editable_choice_value,
 )
 from decui.ui.editors import create_editor, get_editor_value
 from decui.ui.form import FieldLayout
@@ -237,17 +240,11 @@ def _create_temporal_editor(kind: str, raw_value: str = "", parent: QWidget | No
 
 def _temporal_iso_value(editor: QDateEdit | QDateTimeEdit | QTimeEdit) -> str:
     """Format a QDateEdit/QDateTimeEdit/QTimeEdit value as an ISO-8601 string."""
-    if isinstance(editor, QDateTimeEdit):
-        qdt = editor.dateTime()
-        return datetime.datetime(
-            qdt.date().year(), qdt.date().month(), qdt.date().day(),
-            qdt.time().hour(), qdt.time().minute(),
-        ).isoformat(timespec="minutes")
     if isinstance(editor, QDateEdit):
-        qd = editor.date()
-        return datetime.date(qd.year(), qd.month(), qd.day()).isoformat()
-    qt = editor.time()
-    return datetime.time(qt.hour(), qt.minute()).strftime("%H:%M")
+        return editor.date().toPython().isoformat()
+    if isinstance(editor, QTimeEdit):
+        return editor.time().toPython().isoformat(timespec="minutes")
+    return editor.dateTime().toPython().isoformat(timespec="minutes")
 
 
 class _OptionalSeedDateTimeWidget(QWidget):
@@ -1987,6 +1984,18 @@ class StudioWindow(QMainWindow):
             existing = self.project.column_renames
             validate = self.project.validate_column_renames
             title = "Переименование колонок в существующей базе"
+        owners: dict[str, str] = {}
+        labels: dict[str, dict[str, str]] = {}
+        for entity in self.project.entities:
+            owners[entity.name] = f"{entity.label} ({entity.name})"
+            if table_parts:
+                labels[entity.name] = {part.name: part.label for part in entity.table_parts}
+            else:
+                labels[entity.name] = {field.name: field.label for field in entity.fields}
+                for part in entity.table_parts:
+                    key = f"{entity.name}.{part.name}"
+                    owners[key] = f"{entity.label} → {part.label} ({key})"
+                    labels[key] = {field.name: field.label for field in part.fields}
         dialog = QDialog(self)
         dialog.setWindowTitle(title)
         dialog.resize(620, 390)
@@ -2004,23 +2013,26 @@ class StudioWindow(QMainWindow):
             row = table.rowCount()
             table.insertRow(row)
             owner = QComboBox()
-            owner.addItems(list(targets))
+            for key in targets:
+                owner.addItem(owners[key], key)
             if name and name not in targets:
-                owner.addItem(name)
+                owner.addItem(name, name)
             if name:
-                owner.setCurrentText(name)
+                owner.setCurrentIndex(owner.findData(name))
             destination = QComboBox()
 
-            def refresh(selected: str) -> None:
+            def refresh() -> None:
+                selected = owner.currentData()
                 destination.clear()
-                destination.addItems(targets.get(selected, []))
+                for key in targets.get(selected, []):
+                    destination.addItem(f"{labels[selected][key]} ({key})", key)
 
-            owner.currentTextChanged.connect(refresh)
-            refresh(owner.currentText())
-            if new and destination.findText(new) < 0:
-                destination.addItem(new)
+            owner.currentIndexChanged.connect(refresh)
+            refresh()
+            if new and destination.findData(new) < 0:
+                destination.addItem(new, new)
             if new:
-                destination.setCurrentText(new)
+                destination.setCurrentIndex(destination.findData(new))
             table.setCellWidget(row, 0, owner)
             table.setItem(row, 1, QTableWidgetItem(old))
             table.setCellWidget(row, 2, destination)
@@ -2052,10 +2064,10 @@ class StudioWindow(QMainWindow):
                     destination = table.cellWidget(row, 2)
                     assert isinstance(owner, QComboBox) and isinstance(destination, QComboBox)
                     old = table.item(row, 1).text().strip()
-                    mapping = changes.setdefault(owner.currentText(), {})
+                    mapping = changes.setdefault(owner.currentData(), {})
                     if old in mapping:
                         raise ValueError(f"Прежнее имя «{old}» указано несколько раз.")
-                    mapping[old] = destination.currentText()
+                    mapping[old] = destination.currentData() or ""
                 validate(changes)
             except ValueError as exc:
                 QMessageBox.warning(dialog, "Проверьте миграцию", str(exc))
@@ -3052,7 +3064,7 @@ class StudioWindow(QMainWindow):
             table_pickers[destination.name] = source_picker
             saved = current.get(destination.name)
             for part in source.table_parts:
-                source_picker.addItem(part.label, part.name)
+                source_picker.addItem(f"{part.label} ({part.name})", part.name)
                 scroll = QScrollArea()
                 scroll.setWidgetResizable(True)
                 panel = QWidget()
@@ -3067,7 +3079,7 @@ class StudioWindow(QMainWindow):
                     picker = QComboBox()
                     picker.addItem("Не переносить", "")
                     for original in options:
-                        picker.addItem(original.label, original.name)
+                        picker.addItem(f"{original.label} ({original.name})", original.name)
                     if saved is not None and saved["source"] == part.name:
                         picker.setCurrentIndex(max(0, picker.findData(saved["columns"].get(column.name, ""))))
                     form.addRow(column.label, picker)
@@ -3227,24 +3239,26 @@ class StudioWindow(QMainWindow):
         table_mapping = QPushButton("Выбрать таблицы и колонки…")
         basis_tables = item.basis_tables.copy()
 
-        def refresh_ref_helpers() -> None:
+        def refresh_ref_helpers(cur_rep: str, cur_af: str) -> None:
             target_name = str(target.currentData() or "")
             ent = next((e for e in self.project.entities if e.name == target_name), None)
-            cur_rep = representation_field.currentText()
-            cur_af = auto_fill.currentText()
             representation_field.clear()
             auto_fill.clear()
-            representation_field.addItem("")
-            auto_fill.addItem("")
+            representation_field.addItem("", "")
+            auto_fill.addItem("", "")
             if ent is not None:
                 target_names = [f.name for f in ent.fields]
                 if ent.kind == "Документ":
                     target_names.extend(("number", "date"))
-                representation_field.addItems(target_names)
+                target_fields, _ = entity_report_fields(ent)
                 sibling_names = {f.name for f in fields if f is not item}
-                auto_fill.addItems([n for n in target_names if n in sibling_names])
-            representation_field.setCurrentText(cur_rep)
-            auto_fill.setCurrentText(cur_af)
+                for name in target_names:
+                    display = f"{target_fields[name].label} ({name})"
+                    representation_field.addItem(display, name)
+                    if name in sibling_names:
+                        auto_fill.addItem(display, name)
+            set_editable_choice_value(representation_field, cur_rep)
+            set_editable_choice_value(auto_fill, cur_af)
 
         def pick_choice_filter() -> None:
             if self.current is None:
@@ -3275,12 +3289,14 @@ class StudioWindow(QMainWindow):
         table_mapping.clicked.connect(edit_tables)
         target.currentIndexChanged.connect(lambda _idx: basis_fields.clear())
         target.currentIndexChanged.connect(lambda _idx: basis_tables.clear())
-        target.currentIndexChanged.connect(lambda _idx: refresh_ref_helpers())
+        target.currentIndexChanged.connect(
+            lambda _idx: refresh_ref_helpers(editable_choice_value(representation_field), editable_choice_value(auto_fill))
+        )
         create_from.textChanged.connect(lambda text: mapping.setEnabled(bool(text.strip())))
         create_from.textChanged.connect(lambda text: table_mapping.setEnabled(bool(text.strip())))
         table_mapping.setEnabled(bool(create_from.text().strip()))
         mapping.setEnabled(bool(create_from.text().strip()))
-        refresh_ref_helpers()
+        refresh_ref_helpers(item.representation_field, item.auto_fill)
 
         default = QLineEdit(item.default)
         default.setPlaceholderText("Оставьте пустым, чтобы пропустить")
@@ -3500,8 +3516,8 @@ class StudioWindow(QMainWindow):
                 scale=scale.value() if field_kind == "Decimal" else 2,
                 currency=currency.currentText().strip() if field_kind == "Decimal" else "",
                 multi=multi_choice.isChecked() if field_kind == "Choice" else False,
-                representation_field=representation_field.currentText().strip() if field_kind == "Ref" else "",
-                auto_fill=auto_fill.currentText().strip() if field_kind == "Ref" else "",
+                representation_field=editable_choice_value(representation_field) if field_kind == "Ref" else "",
+                auto_fill=editable_choice_value(auto_fill) if field_kind == "Ref" else "",
                 visible=visible.isChecked(),
                 placeholder=placeholder.text().strip() if field_kind == "String" else "",
             )
@@ -3784,7 +3800,7 @@ class StudioWindow(QMainWindow):
         for item in self.project.entities:
             source.addItem(f"Объект · {item.label} ({item.name})", f"entity:{item.name}")
         for item in self.project.registers:
-            source.addItem(f"Регистр · {item.name} · {item.kind}", f"register:{item.name}")
+            source.addItem(register_choice_label(item), f"register:{item.name}")
         source.setCurrentIndex(max(0, source.findData(f"{config.source_kind}:{config.entity}")))
         columns, groups = QListWidget(), QListWidget()
         columns.setMaximumHeight(150)
@@ -4190,15 +4206,17 @@ class StudioWindow(QMainWindow):
             def load_rep_fields() -> None:
                 is_ref_dim = value_type.currentText() == "Ссылка" and role.currentText() == "Измерение"
                 rep_box.setEnabled(is_ref_dim)
-                current_rep = rep_box.currentText()
+                current_rep = editable_choice_value(rep_box)
                 rep_box.clear()
-                rep_box.addItem("")
+                rep_box.addItem("", "")
                 if ent := entities_by_name.get(str(target.currentData() or "")):
                     names = [f.name for f in ent.fields]
                     if ent.kind == "Документ":
                         names.extend(("number", "date"))
-                    rep_box.addItems(names)
-                rep_box.setCurrentText(current_rep)
+                    target_fields, _ = entity_report_fields(ent)
+                    for name in names:
+                        rep_box.addItem(f"{target_fields[name].label} ({name})", name)
+                set_editable_choice_value(rep_box, current_rep)
 
             def load_types() -> None:
                 current = value_type.currentText()
@@ -4217,7 +4235,7 @@ class StudioWindow(QMainWindow):
             load_types()
             value_type.setCurrentText(member.value_type)
             load_rep_fields()
-            rep_box.setCurrentText(member.representation_field)
+            set_editable_choice_value(rep_box, member.representation_field)
 
         for member in config.members:
             add_member(member)
@@ -4246,7 +4264,7 @@ class StudioWindow(QMainWindow):
                     str(table.cellWidget(i, 4).currentData() or ""),
                     table.item(i, 5).checkState() == Qt.CheckState.Checked,
                     representation_field=(
-                        table.cellWidget(i, 6).currentText().strip()
+                        editable_choice_value(table.cellWidget(i, 6))
                         if table.cellWidget(i, 2).currentText() == "Измерение"
                         and table.cellWidget(i, 3).currentText() == "Ссылка"
                         else ""
@@ -4376,8 +4394,9 @@ class StudioWindow(QMainWindow):
         layout = QVBoxLayout(dialog)
         form = QFormLayout()
         register_box, part_box, direction, period_box = QComboBox(), QComboBox(), QComboBox(), QComboBox()
-        register_box.addItems([item.name for item in self.project.registers])
-        register_box.setCurrentText(rule.register)
+        for register in self.project.registers:
+            register_box.addItem(register_choice_label(register), register.name)
+        register_box.setCurrentIndex(max(0, register_box.findData(rule.register)))
         part_box.addItem("Одно движение на документ", "")
         for part in entity.table_parts:
             part_box.addItem(f"Движение на каждую строку: {part.label} ({part.name})", part.name)
@@ -4436,7 +4455,7 @@ class StudioWindow(QMainWindow):
         def accept_rule() -> None:
             register = self.project.registers[register_box.currentIndex()]
             value = StudioMovement(
-                register_box.currentText(), part_box.currentData(),
+                register.name, part_box.currentData(),
                 direction.isHidden() or direction.currentIndex() == 0,
                 {name: box.currentData() for name, box in sources.items() if box.currentData()},
                 period_field=(period_box.currentData() or "") if register.kind == "Сведения" else "",
@@ -4488,15 +4507,22 @@ class StudioWindow(QMainWindow):
         table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         layout.addWidget(table)
 
+        method_labels = entity.commands.copy()
+
+        def add_method_choice(picker: QComboBox, name: str) -> None:
+            label = method_labels.get(name)
+            picker.addItem(f"{label} ({name})" if label else name, name)
+
         def add_row(name: str = "", label: str = "") -> None:
             row = table.rowCount()
             table.insertRow(row)
             method = QComboBox()
-            method.addItems(methods)
+            for choice in methods:
+                add_method_choice(method, choice)
             if name and name not in methods:
-                method.addItem(name)
+                add_method_choice(method, name)
             if name:
-                method.setCurrentText(name)
+                method.setCurrentIndex(method.findData(name))
             table.setCellWidget(row, 0, method)
             table.setItem(row, 1, QTableWidgetItem(label))
             table.setItem(row, 2, QTableWidgetItem(", ".join(entity.command_roles.get(name, []))))
@@ -4643,11 +4669,12 @@ class StudioWindow(QMainWindow):
                     body = f"    self.{f_name} = (self.{f_name} or 0) + 1"
                 new_methods.add(fn)
                 visual_bodies[fn] = body
+                method_labels[fn] = lbl
                 methods.append(fn)
                 for row_i in range(table.rowCount()):
                     picker = table.cellWidget(row_i, 0)
                     if isinstance(picker, QComboBox):
-                        picker.addItem(fn)
+                        add_method_choice(picker, fn)
                 add.setEnabled(True)
                 add_row(fn, lbl)
                 builder.accept()
@@ -4671,13 +4698,14 @@ class StudioWindow(QMainWindow):
                 QMessageBox.warning(dialog, "Имя занято или недопустимо", "Укажите свободное имя Python.")
                 return
             new_methods.add(name)
+            method_labels[name] = "Новое действие"
             methods.append(name)
             for row in range(table.rowCount()):
                 picker = table.cellWidget(row, 0)
                 if isinstance(picker, QComboBox):
-                    picker.addItem(name)
+                    add_method_choice(picker, name)
             add.setEnabled(True)
-            add_row(name, "Новое действие")
+            add_row(name, method_labels[name])
 
         for name, label in entity.commands.items():
             add_row(name, label)
@@ -4711,7 +4739,7 @@ class StudioWindow(QMainWindow):
             for row in range(table.rowCount()):
                 method = table.cellWidget(row, 0)
                 assert isinstance(method, QComboBox)
-                name = method.currentText()
+                name = method.currentData()
                 label = table.item(row, 1).text().strip()
                 if name not in methods or name in configured or not label:
                     QMessageBox.warning(dialog, "Проверьте действие", "Выберите уникальный метод и заполните подпись.")
@@ -5780,7 +5808,18 @@ class StudioWindow(QMainWindow):
                 code_text,
                 default_title=self.project.title or "Моё приложение",
                 default_app_id=self.project.app_id or "my_app",
+                previous_project=self.project,
             )
+            if self.project.initial_data:
+                previous_seed = initial_data_source(self.project.initial_data, self.project.entities, set())
+                edited_seed = next((
+                    node for node in ast.parse(code_text).body
+                    if isinstance(node, ast.FunctionDef) and node.name == "_seed_initial_data"
+                ), None)
+                if edited_seed is None or ast.dump(edited_seed) != ast.dump(ast.parse(previous_seed).body[0]):
+                    raise ValueError("Измените начальные записи на вкладке «Начальные данные» и снова примените код.")
+                imported.initial_data = deepcopy(self.project.initial_data)
+                initial_data_source(imported.initial_data, imported.entities, set(), check_required=True)
         except (ValueError, SyntaxError) as exc:
             self._error(exc)
             return False
