@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from sqlalchemy.exc import SQLAlchemyError
 
 from decui.fields import DateField
-from decui.ui.editors import show_ui_error
+from decui.ui.editors import configure_message_box, show_ui_error
 
 if TYPE_CHECKING:
     from decui.entity import Entity
@@ -40,6 +40,7 @@ def celebrate_goal_completed(
     msg.setText(f"<h3>{html.escape(message)}</h3>")
     msg.setIcon(QMessageBox.Icon.Information)
     msg.setStandardButtons(QMessageBox.StandardButton.Ok)
+    configure_message_box(msg)
     msg.exec()
 
 

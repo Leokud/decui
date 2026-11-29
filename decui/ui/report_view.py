@@ -209,6 +209,7 @@ class ReportView(QWidget):
                     label += " *"
                 caption = QLabel(label + ":")
                 caption.setTextFormat(Qt.TextFormat.PlainText)
+                caption.setWordWrap(True)
                 caption.setBuddy(editor)
                 form.addRow(caption, editor)
             layout.addLayout(form)
@@ -288,7 +289,7 @@ class ReportView(QWidget):
         self._table.setWordWrap(False)
         self._table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self._table.verticalHeader().setVisible(False)
-        self._table.verticalHeader().setDefaultSectionSize(34)
+        self._table.verticalHeader().setDefaultSectionSize(max(34, self._table.fontMetrics().height() + 14))
         self._table.doubleClicked.connect(self._on_double_click)
         self._table.setVisible(False)
         layout.addWidget(self._table, stretch=1)

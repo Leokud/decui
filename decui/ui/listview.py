@@ -379,7 +379,7 @@ class ListView(QWidget):
         self._table.setWordWrap(False)
         self._table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self._table.verticalHeader().setVisible(False)
-        self._table.verticalHeader().setDefaultSectionSize(34)
+        self._table.verticalHeader().setDefaultSectionSize(max(34, self._table.fontMetrics().height() + 14))
         self._table.setSortingEnabled(True)
         if getattr(self._entity_class, "__list_order__", None):
             self._table.sortByColumn(-1, Qt.SortOrder.AscendingOrder)

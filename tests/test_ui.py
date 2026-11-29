@@ -1401,3 +1401,57 @@ def test_theme_dropdown_and_spinbox_arrows_exist_and_apply(qapp):
         host.show()
         qapp.processEvents()
         host.close()
+
+
+def test_ui_text_wrapping_and_message_box_sizing(qapp):
+    from PySide6.QtWidgets import QLabel, QMessageBox, QTextEdit
+
+    from decui import Catalog, Report, String, DateParam, catalog, report
+    from decui.orm import Database
+    from decui.ui.editors import configure_message_box
+    from decui.ui.listview import ListView
+    from decui.ui.navigation import NavigationPanel
+    from decui.ui.report_view import ReportView
+    from decui.ui.theme import DESKTOP_STYLE
+
+    assert "QTextEdit" in DESKTOP_STYLE
+
+    msg = QMessageBox()
+    msg.setText("Ошибка формирования отчёта: [<class 'decimal.ConversionSyntax'>]")
+    msg.setDetailedText("line 1\nline 2\nline 3")
+    configure_message_box(msg)
+    assert msg.isSizeGripEnabled()
+    lbl = msg.findChild(QLabel, "qt_msgbox_label")
+    assert lbl is not None and lbl.wordWrap() and lbl.minimumWidth() >= 420
+    te = msg.findChild(QTextEdit)
+    assert te is not None
+    assert te.minimumWidth() >= 560 and te.minimumHeight() >= 220
+    assert te.lineWrapMode() == QTextEdit.LineWrapMode.NoWrap
+
+    nav = NavigationPanel()
+    assert nav.wordWrap()
+    assert not nav.uniformRowHeights()
+
+    @catalog
+    class SampleItem(Catalog):
+        __verbose_name__ = "Длинное название справочника"
+        name = String("Наименование")
+
+    @report
+    class SampleRep(Report):
+        __verbose_name__ = "Отчёт с длинным параметром"
+        start_date = DateParam("Очень длинное название параметра периода")
+
+        def generate(self, db, **params):
+            return []
+
+    db = Database.memory()
+    lv = ListView(SampleItem, db)
+    assert lv._table.verticalHeader().defaultSectionSize() >= max(34, lv._table.fontMetrics().height() + 14)
+
+    rv = ReportView(SampleRep, db)
+    assert rv._table.verticalHeader().defaultSectionSize() >= max(34, rv._table.fontMetrics().height() + 14)
+    param_labels = [c for c in rv.findChildren(QLabel) if c.text().endswith(":")]
+    assert param_labels and all(c.wordWrap() for c in param_labels)
+    lv.close()
+    rv.close()

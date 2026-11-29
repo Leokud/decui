@@ -1792,6 +1792,7 @@ class _TablePartWidget(QGroupBox):
         layout = QVBoxLayout(self)
 
         self._table = QTableWidget()
+        self._table.verticalHeader().setMinimumSectionSize(max(36, self._table.fontMetrics().height() + 16))
         col_names = list(self._tp.fields.keys())
         self._table.setColumnCount(len(col_names))
         self._table.setHorizontalHeaderLabels(

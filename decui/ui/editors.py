@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 from PySide6.QtCore import QDate, QDateTime, QTime, Qt
-from PySide6.QtGui import QTextOption
+from PySide6.QtGui import QFontDatabase, QTextOption
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -19,10 +19,12 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QGroupBox,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QSpinBox,
+    QTextEdit,
     QTimeEdit,
     QWidget,
 )
@@ -132,6 +134,21 @@ def _error_details(exc: BaseException | str) -> str | None:
     return "\n\n".join(parts) if parts else None
 
 
+def configure_message_box(msg: QMessageBox) -> QMessageBox:
+    """Prevent QMessageBox text and detailed traceback areas from squishing."""
+    msg.setSizeGripEnabled(True)
+    label = msg.findChild(QLabel, "qt_msgbox_label")
+    if label is not None:
+        label.setWordWrap(True)
+        label.setMinimumWidth(420)
+    details_box = msg.findChild(QTextEdit)
+    if details_box is not None:
+        details_box.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        details_box.setMinimumSize(560, 220)
+        details_box.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
+    return msg
+
+
 def show_ui_error(
     parent: QWidget | None,
     title: str,
@@ -159,6 +176,7 @@ def show_ui_error(
     msg.setText(message)
     if details:
         msg.setDetailedText(details)
+    configure_message_box(msg)
     msg.exec()
 
 

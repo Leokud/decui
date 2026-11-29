@@ -988,7 +988,7 @@ class StudioWindow(QMainWindow):
         self.fields.setColumnWidth(0, 125)
         self.fields.setColumnWidth(1, 155)
         field_order = self.fields.verticalHeader()
-        field_order.setDefaultSectionSize(28)
+        field_order.setDefaultSectionSize(max(34, self.fields.fontMetrics().height() + 14))
         field_order.setSectionsMovable(True)
         field_order.setToolTip("Перетащите номер строки, чтобы изменить порядок полей")
         field_order.sectionMoved.connect(self._field_order_changed)

@@ -29,7 +29,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from decui.accounts import Account, AccountStore, current_account, set_current_account
 from decui.orm import Database
 from decui.sequence import current_role, set_role
-from decui.ui.editors import show_ui_error
+from decui.ui.editors import configure_message_box, show_ui_error
 from decui.ui.form import AutoForm
 from decui.ui.listview import ListView, ListViewState
 from decui.ui.navigation import NavigationPanel
@@ -97,6 +97,7 @@ class ERPApplication:
             )
             if self._db._last_error:
                 msg.setDetailedText(self._db._last_error)
+            configure_message_box(msg)
             msg.exec()
         self.account: Account | None = None
         self._previous_role = current_role()
@@ -332,28 +333,30 @@ class _MainWindow(QMainWindow):
         entities = [item for item in get_all_entities() if self._db.allows(item, "read")]
         if entities:
             v.addWidget(QLabel("<h3>Разделы и данные</h3>"))
-            row = QHBoxLayout()
-            for cls in entities[:6]:
-                btn = QPushButton(cls._meta.verbose_name)
-                btn.setMinimumHeight(44)
-                btn.clicked.connect(lambda checked=False, c=cls: self._on_navigate(c))
-                row.addWidget(btn)
-            row.addStretch()
-            v.addLayout(row)
+            for i in range(0, min(len(entities), 6), 3):
+                row = QHBoxLayout()
+                for cls in entities[i : i + 3]:
+                    btn = QPushButton(cls._meta.verbose_name)
+                    btn.setMinimumHeight(44)
+                    btn.clicked.connect(lambda checked=False, c=cls: self._on_navigate(c))
+                    row.addWidget(btn)
+                row.addStretch()
+                v.addLayout(row)
 
         reports = get_all_reports()
         if reports:
             v.addWidget(QLabel("<h3>Аналитика и отчёты</h3>"))
-            rrow = QHBoxLayout()
-            for rep in reports[:6]:
-                meta = getattr(rep, "_report_meta", None)
-                lbl = (meta.title if meta and meta.title else None) or rep.__name__
-                btn = QPushButton(lbl)
-                btn.setMinimumHeight(40)
-                btn.clicked.connect(lambda checked=False, r=rep: self._on_navigate(r))
-                rrow.addWidget(btn)
-            rrow.addStretch()
-            v.addLayout(rrow)
+            for i in range(0, min(len(reports), 6), 3):
+                rrow = QHBoxLayout()
+                for rep in reports[i : i + 3]:
+                    meta = getattr(rep, "_report_meta", None)
+                    lbl = (meta.title if meta and meta.title else None) or rep.__name__
+                    btn = QPushButton(lbl)
+                    btn.setMinimumHeight(40)
+                    btn.clicked.connect(lambda checked=False, r=rep: self._on_navigate(r))
+                    rrow.addWidget(btn)
+                rrow.addStretch()
+                v.addLayout(rrow)
 
         v.addStretch()
         self._active_widget = scroll

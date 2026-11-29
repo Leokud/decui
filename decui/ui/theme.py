@@ -216,8 +216,8 @@ QGroupBox {
     background: #ffffff;
     border: 1px solid #d6dfec;
     border-radius: 8px;
-    margin-top: 12px;
-    padding: 12px 10px 10px 10px;
+    margin-top: 14px;
+    padding: 14px 10px 10px 10px;
     font-weight: 600;
     color: #243c5d;
 }
@@ -335,17 +335,17 @@ QTabBar::tab:selected {
     border-bottom: 2px solid #225da6;
     font-weight: 600;
 }
-QLineEdit, QPlainTextEdit, QComboBox, QAbstractSpinBox {
+QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QAbstractSpinBox {
     background: white;
     border: 1px solid #cbd6e6;
     border-radius: 6px;
     min-height: 24px;
     padding: 4px 6px;
 }
-QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QAbstractSpinBox:focus {
+QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QAbstractSpinBox:focus {
     border-color: #2563ae;
 }
-QLineEdit:read-only, QPlainTextEdit:read-only, QAbstractSpinBox:read-only {
+QLineEdit:read-only, QPlainTextEdit:read-only, QTextEdit:read-only, QAbstractSpinBox:read-only {
     background: #edf2f9;
 }
 QTableView, QTableWidget {
@@ -386,7 +386,7 @@ QTreeWidget#navigation {
     selection-background-color: #ccdef5;
     selection-color: #163761;
 }
-QTreeWidget#navigation::item { min-height: 32px; }
+QTreeWidget#navigation::item { min-height: 32px; padding: 3px 4px; }
 QStatusBar { background: #eaf0f8; border-top: 1px solid #d6dfec; }
 QSplitter::handle { background: #d6dfec; }
 QSplitter::handle:horizontal { width: 3px; }

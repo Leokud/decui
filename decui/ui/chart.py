@@ -126,9 +126,10 @@ class BarChart(QWidget):
             if bw >= 18:
                 painter.setPen(text_color)
                 val_str = f"{val:g}"
-                val_y = y - 16 if val >= 0 else y + bh + 2
+                val_h = max(16, fm.height() + 2)
+                val_y = y - val_h - 1 if val >= 0 else y + bh + 2
                 painter.drawText(
-                    x - 8, val_y, bw + 16, 15, Qt.AlignmentFlag.AlignCenter, val_str
+                    x - 8, val_y, bw + 16, val_h, Qt.AlignmentFlag.AlignCenter, val_str
                 )
 
             # Axis label (elided cleanly)
@@ -137,7 +138,7 @@ class BarChart(QWidget):
                 max_lbl_w = max(24, int(slot_w))
                 elided = fm.elidedText(label_str, Qt.TextElideMode.ElideRight, max_lbl_w)
                 painter.drawText(
-                    x - int(gap / 2), h - bottom_m + 6, max_lbl_w, 22,
+                    x - int(gap / 2), h - bottom_m + 6, max_lbl_w, max(22, fm.height() + 4),
                     Qt.AlignmentFlag.AlignCenter, elided,
                 )
 

@@ -19,6 +19,8 @@ class NavigationPanel(QTreeWidget):
         self._can_read = can_read
         self.setHeaderHidden(True)
         self.setIndentation(16)
+        self.setWordWrap(True)
+        self.setUniformRowHeights(False)
         self._on_select: Callable[[_ItemTarget], None] | None = None
         self._item_map: dict[QTreeWidgetItem, _ItemTarget] = {}
         self._build_tree()
