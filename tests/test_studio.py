@@ -1090,17 +1090,17 @@ def test_studio_welcome_opens_example_and_local_guide(monkeypatch, tmp_path):
     assert window.project.title == "Заказы и накладные"
     assert window.editor.isVisible()
     assert not window.welcome.isVisible()
-    description = tmp_path / "README.md"
+    description = tmp_path / "описание.txt"
 
     def accept_export(dialog):
-        assert dialog.defaultSuffix() == "md"
+        assert dialog.defaultSuffix() == "txt"
         assert Path(dialog.selectedFiles()[0]).name == description.name
         dialog.selectFile(str(description))
         return 1
 
     monkeypatch.setattr(QFileDialog, "exec", accept_export)
     next(button for button in window.overview.findChildren(QPushButton)
-         if button.text() == "Экспорт описания (README.md)").click()
+         if button.text() == "Экспорт описания (.txt)").click()
     assert description.read_text(encoding="utf-8") == window.project.describe()
     window.saved = repr(window.project)
     window.new_project()

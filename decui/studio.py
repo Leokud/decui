@@ -604,7 +604,7 @@ class StudioWindow(QMainWindow):
         actions_menu.addAction("Экспорт Python", self.export)
         actions_menu.addAction("Экспорт полного проекта…", self.export_full)
         actions_menu.addAction("Собрать", self.build)
-        actions_menu.addAction("Экспорт описания (README.md)", self.export_description)
+        actions_menu.addAction("Экспорт описания (.txt)", self.export_description)
         actions_menu.addAction("Остановить (Ctrl+F2)", self.process.terminate)
         more.setMenu(actions_menu)
         bar.addWidget(more)
@@ -6035,10 +6035,12 @@ class StudioWindow(QMainWindow):
     def export_description(self) -> None:
         self._store()
         folder = self.path.parent if self.path is not None else (self._project_dir or Path.cwd())
-        dialog = QFileDialog(self, "Экспорт описания проекта", str(folder), "Markdown (*.md)")
+        dialog = QFileDialog(
+            self, "Экспорт описания проекта", str(folder), "Текстовый файл (*.txt);;Markdown (*.md)",
+        )
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
-        dialog.setDefaultSuffix("md")
-        dialog.selectFile(DESCRIPTION_FILENAME)
+        dialog.setDefaultSuffix("txt")
+        dialog.selectFile("описание.txt")
         try:
             if not dialog.exec():
                 return

@@ -2333,7 +2333,7 @@ class ProjectOverviewWidget(QWidget):
         build = QPushButton("Собрать приложение…")
         build.clicked.connect(on_build)
         actions.addWidget(build)
-        export = QPushButton("Экспорт описания (README.md)")
+        export = QPushButton("Экспорт описания (.txt)")
         export.clicked.connect(on_export_description)
         actions.addWidget(export)
         actions.addStretch()
