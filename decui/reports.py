@@ -38,6 +38,8 @@ def _parse_numeric_str(raw: Any) -> Any:
     """Parse number strings safely, supporting space thousand separators and comma decimals."""
     from decimal import Decimal, InvalidOperation
 
+    if isinstance(raw, bool):
+        return None
     if isinstance(raw, (int, float, Decimal)):
         return Decimal(str(raw))
     s = str(raw).strip().replace("\u00a0", "").replace(" ", "")

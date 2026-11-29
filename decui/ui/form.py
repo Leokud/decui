@@ -662,12 +662,9 @@ class AutoForm(QScrollArea):
             if node.style == "heading":
                 lbl.setProperty("heading", True)
             elif node.style == "muted":
-                lbl.setStyleSheet("color: #566577; font-size: 12px;")
+                lbl.setProperty("muted", True)
             elif node.style == "info":
-                lbl.setStyleSheet(
-                    "background: #eaf2fd; color: #163761; border: 1px solid #cbd6e6; "
-                    "border-radius: 6px; padding: 8px 12px;"
-                )
+                lbl.setObjectName("infoNotice")
             elif node.style == "warning":
                 lbl.setObjectName("reportNotice")
             parent_layout.addWidget(lbl)

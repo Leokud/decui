@@ -43,7 +43,8 @@ def test_local_accounts_bootstrap_login_and_preview_export(tmp_path):
             "SELECT salt, password_hash FROM _erp_accounts WHERE login = 'reviewer'"
         ).one()
     assert len(raw.salt) == 32 and raw.password_hash != "test reviewer password"
-    assert owner.main_window.menuBar().actions()[0].text() == "Учётные записи"
+    menu_texts = [a.text() for a in owner.main_window.menuBar().actions()]
+    assert "Учётные записи" in menu_texts
 
     def sign_in():
         dialog = qt.activeModalWidget()
@@ -59,7 +60,8 @@ def test_local_accounts_bootstrap_login_and_preview_export(tmp_path):
     reviewer = ERPApplication(db_path=database, local_accounts=True)
     assert reviewer.account is not None and reviewer.account.role == "reviewer"
     assert current_role() == "reviewer"
-    assert not reviewer.main_window.menuBar().actions()
+    reviewer_menu_texts = [a.text() for a in reviewer.main_window.menuBar().actions()]
+    assert "Учётные записи" not in reviewer_menu_texts
     set_role("admin")
 
     project = approval_template()

@@ -30,6 +30,23 @@ def test_calc_aggregate():
     assert calc_aggregate(values, "max") == "30.5"
 
 
+def test_report_displays_posted_flag_without_decimal_conversion():
+    from PySide6.QtWidgets import QApplication
+    from decui.ui.report_view import ReportView
+
+    class PostingReport(Report):
+        columns = [Column("Проведён", "posted")]
+
+    app = QApplication.instance() or QApplication([])
+    view = ReportView(PostingReport, Database.memory())
+    view._show_results([{"posted": False}, {"posted": True}])
+    model = view._table.model()
+    assert {model.index(i, 0).data() for i in range(2)} == {"False", "True"}
+    assert calc_aggregate([True, False, 12], "sum") == "12"
+    view.close()
+    app.processEvents()
+
+
 @catalog
 class Client(Catalog):
     name = String("Имя")

@@ -132,6 +132,7 @@ from decui.studio_project import (
     register_report_columns,
     studio_command_methods,
     suggest_identifier,
+    sync_initial_data,
 )
 from decui.studio_import import import_python_project
 from decui.studio_tools import (
@@ -5818,8 +5819,9 @@ class StudioWindow(QMainWindow):
                 ), None)
                 if edited_seed is None or ast.dump(edited_seed) != ast.dump(ast.parse(previous_seed).body[0]):
                     raise ValueError("Измените начальные записи на вкладке «Начальные данные» и снова примените код.")
-                imported.initial_data = deepcopy(self.project.initial_data)
-                initial_data_source(imported.initial_data, imported.entities, set(), check_required=True)
+                imported.initial_data = sync_initial_data(
+                    deepcopy(self.project.initial_data), self.project.entities, imported.entities,
+                )
         except (ValueError, SyntaxError) as exc:
             self._error(exc)
             return False

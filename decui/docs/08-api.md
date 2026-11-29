@@ -65,6 +65,7 @@ app = ERPApplication(
     local_accounts=False,         # Включить локальный вход и учётные записи пользователей
     column_renames=None,          # Словарь переименований колонок при авто-миграции
     table_part_renames=None,      # Словарь переименований табличных частей при авто-миграции
+    theme=None,                   # Тема оформления: "light", "dark", "system" (или None — из настроек/светлая)
     window_size=(1200, 800),      # Размер главного окна
     argv=None,                    # Аргументы командной строки sys.argv
 )
@@ -72,11 +73,18 @@ app = ERPApplication(
 # Подключение сервиса напоминаний о дедлайнах
 app.enable_reminders([Task], date_field="deadline", notify_before_minutes=60)
 
+# Переключение темы программно (также доступно в меню «Вид -> Тёмная тема», Ctrl+Alt+T)
+app.set_theme("dark")             # "light" | "dark" | "system"
+app.toggle_theme()
+
 app.run()                         # Запуск цикла событий Qt
 ```
 
 - `app.main_window`: главное окно `QMainWindow`.
 - `app.database`: экземпляр `Database`.
+- `app.theme`: текущая активная тема (`"light"` или `"dark"`).
+- `app.set_theme("system")`: следовать системной теме. При смене системной темы
+  окно обновляется, а режим сохраняется между запусками.
 
 ---
 

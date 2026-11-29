@@ -3,13 +3,14 @@ from __future__ import annotations
 import datetime
 import html
 import logging
+import os
 import re
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from PySide6.QtCore import QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer
+from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -34,7 +35,7 @@ from decui.ui.form import AutoForm
 from decui.ui.listview import ListView, ListViewState
 from decui.ui.navigation import NavigationPanel
 from decui.ui.report_view import ReportView
-from decui.ui.theme import DESKTOP_STYLE
+from decui.ui.theme import apply_desktop_theme, resolve_theme
 
 if TYPE_CHECKING:
     from decui.entity import Entity
@@ -61,10 +62,18 @@ class ERPApplication:
         local_accounts: bool = False,
         column_renames: dict[str, dict[str, str]] | None = None,
         table_part_renames: dict[str, dict[str, str]] | None = None,
+        theme: str | None = None,
     ) -> None:
         existing = QApplication.instance()
         self._qt_app = existing if isinstance(existing, QApplication) else QApplication(argv if argv is not None else [])
         self._reminder_service: Any = None
+        settings_group = f"App/{app_id}" if app_id else "App"
+        if theme is None and not os.environ.get("PYTEST_CURRENT_TEST"):
+            saved_theme = QSettings("DECUI", settings_group).value("theme", "light")
+            if saved_theme in ("light", "dark", "system"):
+                theme = str(saved_theme)
+        theme = theme if theme is not None else "light"
+        resolve_theme(theme)
 
         from decui.registry import get_all_entities, get_all_reports
         entities = [e.__name__ for e in get_all_entities()]
@@ -83,7 +92,12 @@ class ERPApplication:
             db_path = ":memory:"
         self._db = Database(path=db_path, column_renames=column_renames, table_part_renames=table_part_renames)
 
-        self._main_window = _MainWindow(self._db, title=title)
+        self._main_window = _MainWindow(
+            self._db,
+            title=title,
+            theme=theme,
+            settings_group=settings_group,
+        )
         self._main_window.resize(*window_size)
 
         if not self._db._ready:
@@ -219,6 +233,16 @@ class ERPApplication:
                 set_role(self._previous_role)
 
     @property
+    def theme(self) -> str:
+        return self._main_window.theme
+
+    def set_theme(self, theme: str, *, persist: bool = True) -> str:
+        return self._main_window.set_theme(theme, persist=persist)
+
+    def toggle_theme(self) -> str:
+        return self._main_window.toggle_theme()
+
+    @property
     def main_window(self) -> QMainWindow:
         return self._main_window
 
@@ -230,16 +254,33 @@ class ERPApplication:
 class _MainWindow(QMainWindow):
     """Main application window with navigation sidebar, dashboard, content views, and status bar."""
 
-    def __init__(self, database: Database, title: str = "ERP Система") -> None:
+    def __init__(
+        self,
+        database: Database,
+        title: str = "ERP Система",
+        *,
+        theme: str = "light",
+        settings_group: str = "App",
+    ) -> None:
         super().__init__()
         self._db = database
         self._title = title
+        self._settings_group = settings_group
+        self._theme = "light"
         self._current_entity_class: type | None = None
         self._active_widget: QWidget | None = None
         self._list_states: dict[tuple[str, type], ListViewState] = {}
 
         self.setWindowTitle(title)
-        self.setStyleSheet(DESKTOP_STYLE)
+        self._view_menu = QMenu("Вид", self)
+        self.menuBar().addMenu(self._view_menu)
+        self._theme_action = QAction("Тёмная тема", self)
+        self._theme_action.setCheckable(True)
+        self._theme_action.setShortcut(QKeySequence("Ctrl+Alt+T"))
+        self._theme_action.triggered.connect(self.toggle_theme)
+        self._view_menu.addAction(self._theme_action)
+        self.set_theme(theme, persist=False)
+        QApplication.styleHints().colorSchemeChanged.connect(self._on_color_scheme_changed)
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -267,6 +308,30 @@ class _MainWindow(QMainWindow):
 
         self.statusBar().showMessage(f"Готово к работе · БД: {database._path}")
         self._show_welcome()
+
+    @property
+    def theme(self) -> str:
+        return self._theme
+
+    def set_theme(self, theme: str, *, persist: bool = True) -> str:
+        """Apply 'light', 'dark', or 'system' theme to the application window."""
+        self._apply_theme(theme)
+        self._theme_preference = theme.strip().lower()
+        if persist and not os.environ.get("PYTEST_CURRENT_TEST"):
+            QSettings("DECUI", self._settings_group).setValue("theme", self._theme_preference)
+        return self._theme
+
+    def _apply_theme(self, theme: str) -> None:
+        self._theme = apply_desktop_theme(self, theme)
+        self._theme_action.setChecked(self._theme == "dark")
+
+    def _on_color_scheme_changed(self, scheme: Qt.ColorScheme) -> None:
+        if self._theme_preference == "system":
+            self._apply_theme("dark" if scheme == Qt.ColorScheme.Dark else "light")
+
+    def toggle_theme(self) -> str:
+        """Toggle between light and dark themes."""
+        return self.set_theme("light" if self._theme == "dark" else "dark")
 
     # ------------------------------------------------------------------
     # Content management

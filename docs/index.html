@@ -2956,6 +2956,19 @@ class StockBalanceReport(QueryReport):
         <h1>Подробный гайд по DECUI Studio</h1>
         <p><b>DECUI Studio</b> — встроенная визуальная среда проектирования ERP-приложений. В ней можно создать проект с нуля, импортировать существующий <code>app.py</code>, настроить формы, расчёты, регистры, отчёты с диаграммами, протестировать работу на реальной SQLite-базе и собрать готовый исполняемый файл без ручной рутины.</p>
 
+
+        <h2>Практикум «Сцена и реквизит»</h2>
+        <p>Три задания по мотивам инженерного тура. Настройте бронирование залов, проведите приход и выдачу реквизита,
+          затем сформируйте отчёт по расходам. Из корня клона откройте готовый учебный проект:</p>
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-bash">uv run --locked decui studio examples/studio_theater/theater.decui.json</code></pre>
+        </div>
+        <p>На демоданных за 20.11.2026 в расписании три брони, на остатке 7 фонарей, в отчёте 350 ₽ проведённых расходов.
+          <a href="https://github.com/Leokud/decui/blob/master/decui/docs/13-studio-theater.md" style="color: var(--primary)">Пошаговое руководство и приёмка</a>.</p>
+        <p>В продолжении <b>«Театральная премьера»</b> настройте пробы, смету на дату и цены билетов по зонам.
+          <a href="https://github.com/Leokud/decui/blob/master/decui/docs/14-studio-final.md" style="color: var(--primary)">Второй практикум</a>.</p>
+
         <h2>1. Запуск, шаблоны и импорт Python</h2>
         <div class="code-container">
           <button class="copy-btn" onclick="copyCode(this)">Копировать</button>

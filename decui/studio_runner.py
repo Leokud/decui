@@ -84,7 +84,9 @@ def run_report_preview(payload: dict[str, Any]) -> dict[str, Any]:
                 meta["choices"] = [[c, lbl] for c, lbl in param.choices]
             elif isinstance(param, DateParam):
                 default = param.default() if callable(param.default) else param.default
-                if not isinstance(default, datetime.date):
+                if isinstance(default, datetime.datetime):
+                    default = default.date()
+                elif not isinstance(default, datetime.date):
                     default = datetime.date.today() if param.required else None
                 meta["default"] = default.isoformat() if default is not None else None
                 raw_date = raw_params.get(name, meta["default"])

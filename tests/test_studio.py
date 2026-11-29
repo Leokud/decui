@@ -3516,7 +3516,8 @@ def test_temporal_field_types_and_calendar_popups(tmp_path):
         app.processEvents()
 
 
-def test_initial_data_orders_income_before_expense_movements(tmp_path):
+@pytest.mark.parametrize("edit_movements", [False, True])
+def test_initial_data_orders_income_before_expense_movements(tmp_path, edit_movements):
     import importlib.util
 
     from decui import Database, get_balance
@@ -3603,8 +3604,19 @@ def test_initial_data_orders_income_before_expense_movements(tmp_path):
     seed_source = source[source.index("def _seed_initial_data"):]
     assert seed_source.index("SupplyReceipt") < seed_source.index("RepairOrder")
 
-    project.export(tmp_path)
-    spec = importlib.util.spec_from_file_location("repair_stock_app", tmp_path / "app.py")
+    if edit_movements:
+        from decui.studio_import import import_python_project
+        from decui.studio_project import sync_initial_data
+
+        edited = source.replace("movements: list[Movement] = []", "movements: list[Movement] = list()")
+        imported, _ = import_python_project(edited, previous_project=project)
+        imported.initial_data = sync_initial_data(project.initial_data, project.entities, imported.entities)
+        project_file = tmp_path / "stock.decui.json"
+        imported.write(project_file)
+        project = StudioProject.read(project_file)
+
+    entry = project.export(tmp_path / "export")
+    spec = importlib.util.spec_from_file_location("repair_stock_app", entry)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -3648,6 +3660,10 @@ def test_studio_source_sync_preserves_seeds_temporal_defaults_and_movements(tmp_
         assert window.project.entities[1].validations == invoice.validations
 
         source = window.project.source()
+        window.source.setPlainText(source.replace("String('Наименование',", "String('Наименование', max_length=3,"))
+        assert not window._apply_source_to_project()
+        assert "не может быть длиннее 3 симв." in window.console.toPlainText()
+
         window.source.setPlainText(source.replace("name: String = String('Наименование'", "title: String = String('Наименование'"))
         assert not window._apply_source_to_project()
         assert "Начальная запись «paper»: поле «name» не найдено" in window.console.toPlainText()
@@ -3758,3 +3774,33 @@ assert model.data(model.index(0, 1)) == 'Срочно, Важно'
     result = subprocess.run([sys.executable, "-c", program], cwd=entry.parent,
                             capture_output=True, text=True, timeout=15, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_studio_report_preview_accepts_datetime_default():
+    from PySide6.QtWidgets import QApplication
+
+    from decui.studio_project import StudioEntity
+    from decui.studio_tools import ReportPreviewDialog
+
+    app = QApplication.instance() or QApplication([])
+    project = StudioProject(
+        entities=[StudioEntity("Item", "Товары", fields=[StudioField("name", "Название")])],
+        imports="from datetime import datetime\nfrom decui import Column, DateParam, Report, report",
+        logic="""
+@report
+class Journal(Report):
+    day = DateParam('Дата', default=lambda: datetime(2020, 1, 2, 3, 4))
+    columns = [Column('Дата', 'day')]
+
+    def execute(self, db, **params):
+        return [{'day': params['day']}]
+""",
+    )
+    preview = ReportPreviewDialog(None, project, "Journal")
+    try:
+        assert preview.table.rowCount() == 1, preview.summary.text()
+        assert preview._collect_params() == {"day": "2020-01-02"}
+        assert preview.table.item(0, 0).text() == "02.01.2020"
+    finally:
+        preview.close()
+        app.processEvents()

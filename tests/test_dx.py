@@ -309,9 +309,11 @@ def test_cli_check_and_build_russian_messages(tmp_path, monkeypatch, capsys):
 
     app_py = tmp_path / "app.py"
     app_py.write_text("x = 1\n", encoding="utf-8")
-    monkeypatch.setattr(cli.subprocess, "call", lambda _cmd: 0)
+    commands = []
+    monkeypatch.setattr(cli.subprocess, "call", lambda command: commands.append(command) or 0)
     assert cli.cmd_build(argparse.Namespace(file=str(app_py))) == 0
     assert "Сборка исполняемого файла для" in capsys.readouterr().out
+    assert commands[0][commands[0].index("--collect-data") + 1] == "decui"
 
 
 def test_cli_handles_non_utf8_stdio_encoding(tmp_path):

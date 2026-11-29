@@ -1455,3 +1455,79 @@ def test_ui_text_wrapping_and_message_box_sizing(qapp):
     assert param_labels and all(c.wordWrap() for c in param_labels)
     lv.close()
     rv.close()
+
+
+def test_desktop_app_dark_theme_switching_and_palette(qapp):
+    import pytest
+    from PySide6.QtGui import QColor, QPalette
+    from PySide6.QtWidgets import QLabel
+
+    from decui import Catalog, ERPApplication, Form, FormLabel, String, catalog
+    from decui.ui.theme import DESKTOP_STYLE, PYCHARM_DARK_STYLE, resolve_theme
+
+    assert resolve_theme(None) == "light"
+    assert resolve_theme("dark") == "dark"
+    assert resolve_theme("system") in ("light", "dark")
+    with pytest.raises(ValueError):
+        resolve_theme("unknown")
+
+    @catalog
+    class ThemeFormItem(Catalog):
+        name = String("Наименование")
+        __form__ = Form(
+            FormLabel("Подсказка", style="muted"),
+            FormLabel("Инфо", style="info"),
+            "name",
+        )
+
+    app = ERPApplication(db_path=":memory:", title="Тема", theme="dark")
+    win = app.main_window
+    assert app.theme == "dark"
+    assert win.styleSheet() == PYCHARM_DARK_STYLE
+    assert win.palette().color(QPalette.ColorRole.WindowText) == QColor("#dfe1e5")
+    assert win._theme_action.isChecked() is True
+
+    assert app.toggle_theme() == "light"
+    assert app.theme == "light"
+    assert win.styleSheet() == DESKTOP_STYLE
+    assert win.palette().color(QPalette.ColorRole.WindowText) == QColor("#172b46")
+    assert win._theme_action.isChecked() is False
+
+    win._theme_action.trigger()
+    assert app.theme == "dark"
+    assert win._theme_action.isChecked() is True
+
+    form = AutoForm(ThemeFormItem, app.database)
+    labels = form.findChildren(QLabel)
+    muted_lbl = next(lbl for lbl in labels if lbl.text() == "Подсказка")
+    info_lbl = next(lbl for lbl in labels if lbl.text() == "Инфо")
+    assert muted_lbl.property("muted") is True
+    assert muted_lbl.styleSheet() == ""
+    assert info_lbl.objectName() == "infoNotice"
+    assert info_lbl.styleSheet() == ""
+
+
+def test_desktop_system_theme_is_saved_and_follows_qt(qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import QSettings, Qt
+
+    from decui import ERPApplication
+
+    settings = QSettings(str(tmp_path / "theme.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr("decui.app.QSettings", lambda *_args: settings)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST")
+    hints = qapp.styleHints()
+    app = ERPApplication(db_path=":memory:")
+    app.set_theme("system")
+    assert settings.value("theme") == "system"
+    app.main_window.close()
+
+    reopened = ERPApplication(db_path=":memory:")
+    hints.colorSchemeChanged.emit(Qt.ColorScheme.Dark)
+    assert reopened.theme == "dark"
+    hints.colorSchemeChanged.emit(Qt.ColorScheme.Light)
+    assert reopened.theme == "light"
+    reopened.set_theme("dark", persist=False)
+    hints.colorSchemeChanged.emit(Qt.ColorScheme.Light)
+    assert reopened.theme == "dark"
+    assert settings.value("theme") == "system"
+    reopened.main_window.close()

@@ -322,7 +322,7 @@ def render_studio_form_preview(entity: StudioEntity, project: StudioProject | No
                 elif node.style == "muted":
                     lbl.setProperty("muted", True)
                 elif node.style == "info":
-                    lbl.setProperty("badge", True)
+                    lbl.setObjectName("infoNotice")
                 elif node.style == "warning":
                     lbl.setObjectName("reportNotice")
                 parent_layout.addWidget(lbl)

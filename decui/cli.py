@@ -799,6 +799,8 @@ def build_arguments(target: Path, *, name: str | None = None, dist_dir: Path | N
         str(Path(__file__).resolve().parents[1]),
         "--collect-all",
         "sqlalchemy",
+        "--collect-data",
+        "decui",
     ]
     if dist_dir is not None:
         build_cmd.extend(["--distpath", str(dist_dir)])

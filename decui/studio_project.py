@@ -10,9 +10,11 @@ import re
 from dataclasses import asdict, dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from graphlib import CycleError, TopologicalSorter
+from heapq import heapify, heappop, heappush
 from pathlib import Path
+from typing import Any
 
-from decui.fields import BasisTable
+from decui.fields import BasisTable, DecimalField, Field, IntegerField, StringField
 
 FIELD_TYPES = ("String", "Integer", "Decimal", "Boolean", "Date", "DateTime", "Time", "Choice", "Ref")
 ENTITY_TYPES = {"Справочник": ("catalog", "Catalog"), "Документ": ("document", "Document")}
@@ -2108,10 +2110,29 @@ class StudioReminder:
 
 def initial_data_source(
     seeds: list[StudioSeed], entities: list[StudioEntity], imports: set[str],
-    *, check_required: bool = False,
 ) -> str:
+    """Generate the database initialization function for a project's seed records."""
+    return _initial_data_plan(seeds, entities, imports)[0]
+
+
+def sync_initial_data(
+    seeds: list[StudioSeed], previous: list[StudioEntity], updated: list[StudioEntity],
+) -> list[StudioSeed]:
+    """Keep the order of existing seed operations when compatible with the updated schema."""
+    _, previous_order = _initial_data_plan(seeds, previous, set())
+    _, updated_order = _initial_data_plan(seeds, updated, set(), check_fields=True)
+    if previous_order == updated_order:
+        return seeds
+    by_key = {seed.key: seed for seed in seeds}
+    return [by_key[key] for key in previous_order]
+
+
+def _initial_data_plan(
+    seeds: list[StudioSeed], entities: list[StudioEntity], imports: set[str],
+    *, check_fields: bool = False,
+) -> tuple[str, list[str]]:
     if not seeds:
-        return ""
+        return "", []
     by_key = {record.key: record for record in seeds}
     by_entity = {item.name: item for item in entities}
     if len(by_key) != len(seeds) or any(not key.strip() for key in by_key):
@@ -2170,9 +2191,11 @@ def initial_data_source(
                             raise ValueError
                 except (ValueError, InvalidOperation) as exc:
                     raise ValueError(f"{label}: проверьте значение поля «{item.label}».") from exc
+                if check_fields:
+                    _validate_seed_scalar(item, raw, label)
                 expression = repr(raw)
             values_code.append(f"{name!r}: {expression}")
-        if check_required:
+        if check_fields:
             for item in fields:
                 if item.required and not item.default and not values.get(item.name):
                     raise ValueError(f"{label}: заполните обязательное поле «{item.label}».")
@@ -2206,9 +2229,19 @@ def initial_data_source(
         extra = "" if record.post else ", validate=True"
         statements[record.key] = f"{call}({record.entity}({', '.join(arguments)}){extra})"
     try:
-        sorted_keys = tuple(order.static_order())
+        order.prepare()
     except CycleError as exc:
         raise ValueError("Начальные записи не могут ссылаться друг на друга по кругу.") from exc
+    priority = {key: index for index, key in enumerate(by_key)}
+    ready = [(priority[key], key) for key in order.get_ready()]
+    heapify(ready)
+    sorted_keys: list[str] = []
+    while ready:
+        _, key = heappop(ready)
+        sorted_keys.append(key)
+        order.done(key)
+        for next_key in order.get_ready():
+            heappush(ready, (priority[next_key], next_key))
 
     lines = ["def _seed_initial_data(db: Database) -> None:"]
     if needs_ids:
@@ -2219,7 +2252,30 @@ def initial_data_source(
             lines.extend((f"    item = {action}", "    assert item.id is not None", f"    created[{key!r}] = item.id"))
         else:
             lines.append(f"    {action}")
-    return "\n".join(lines)
+    return "\n".join(lines), sorted_keys
+
+
+def _validate_seed_scalar(item: StudioField, raw: str, label: str) -> None:
+    descriptor: Field[Any]
+    if item.kind == "String":
+        descriptor = StringField(item.label, max_length=item.max_length)
+    elif item.kind == "Integer":
+        descriptor = IntegerField(
+            item.label,
+            min_value=int(item.min_value) if item.min_value else None,
+            max_value=int(item.max_value) if item.max_value else None,
+        )
+    elif item.kind == "Decimal":
+        descriptor = DecimalField(
+            item.label,
+            min_value=Decimal(item.min_value) if item.min_value else None,
+            max_value=Decimal(item.max_value) if item.max_value else None,
+        )
+    else:
+        return
+    errors = descriptor.validate(descriptor.to_python(raw))
+    if errors:
+        raise ValueError(f"{label}: {' '.join(errors)}")
 
 
 def _normalize_seed_dates(values: dict[str, str], fields: list[StudioField]) -> None:
