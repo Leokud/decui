@@ -2360,8 +2360,73 @@ class StudioProject:
         return sections
 
     def describe(self) -> str:
-        """Render the editable project metadata as Markdown."""
-        lines = [f"# {self.title}", "", f"Идентификатор приложения — `{self.app_id}`.", "", "## Сущности"]
+        """Render the editable project metadata and reviewer guide."""
+        lines = [
+            f"# {self.title}",
+            "",
+            f"Идентификатор приложения — `{self.app_id}`.",
+            "",
+            "## Руководство для проверяющего (что нажимать в программе)",
+            "",
+            "### 1. Навигация и работа со списками",
+            "- В левой панели выберите нужный раздел и пункт (справочник, документ или отчёт).",
+            "- В списке записей доступны кнопки: **«+ Создать»** (новая запись), **«Открыть»** или двойной клик по строке (редактирование), **«Копировать»**, **«Удалить»**.",
+            "- Все изменения автоматически сохраняются в локальной базе SQLite и остаются доступны после перезапуска программы.",
+        ]
+
+        docs = [e for e in self.entities if e.kind == "Документ"]
+        if docs:
+            lines.extend(["", "### 2. Документы: заполнение, проведение и отмена проведения"])
+            for doc in docs:
+                section = f"раздел «{doc.section}» → " if doc.section else ""
+                regs = ", ".join(f"`{m.register}`" for m in doc.movements)
+                reg_note = f" (при проведении записывает движения в регистр: {regs})" if regs else ""
+                tp_note = (
+                    " Строки табличной части добавляются кнопкой **«+ Добавить строку»**."
+                    if doc.table_parts
+                    else ""
+                )
+                lines.append(
+                    f"- **{doc.label}** (`{doc.name}`, {section}«{doc.label}»): "
+                    f"заполните поля формы.{tp_note} Для записи черновика нажмите **«Сохранить»** / **«Сохранить и закрыть»**, "
+                    f"для проведения — **«Провести»** или **«Провести и закрыть»**{reg_note}. "
+                    f"Чтобы откатить изменения документа в регистрах или отредактировать проведённый документ, нажмите **«Отменить проведение»**."
+                )
+
+        if self.reports:
+            lines.extend(["", "### 3. Механизм настройки и формирования отчётов"])
+            lines.append(
+                "- Откройте нужный отчёт в левом меню или из карточки связанной записи. "
+                "В шапке отчёта задайте фильтры и нажмите **«Сформировать»**."
+            )
+            lines.append(
+                "- Кнопки **«Колонки»** и **«Группировки»** позволяют пользователю менять состав видимых столбцов и группировку, "
+                "список **«Вариант отчёта»** — переключать сохранённые варианты, а **«Экспорт CSV»** — выгружать таблицу."
+            )
+            for report in self.reports:
+                parts: list[str] = []
+                if report.as_of:
+                    parts.append("параметр **«На дату»**")
+                if report.date_filter:
+                    parts.append(f"интервал дат по полю `{report.date_filter}`")
+                if report.ref_filter:
+                    parts.append(f"отбор по ссылке `{report.ref_filter}`")
+                if report.choice_filter_field:
+                    parts.append(f"отбор по значению `{report.choice_filter_field}`")
+                if report.text_filter_field:
+                    parts.append(f"поиск по тексту `{report.text_filter_field}`")
+                if report.latest_only:
+                    parts.append("режим «срез последних» (берутся актуальные записи на выбранную дату)")
+                if report.ref_filter_from_record:
+                    parts.append("открывается прямо из карточки записи отбора с автоматическим фильтром")
+                if report.group_by:
+                    parts.append("группировка по " + ", ".join(f"`{g}`" for g in report.group_by))
+                if report.totals:
+                    parts.append("итоги по числовым колонкам")
+                details = "; ".join(parts) if parts else "стандартная табличная форма"
+                lines.append(f"- **{report.title}** (`{report.name}`): {details}.")
+
+        lines.extend(["", "## Сущности"])
 
         def describe_fields(fields: list[StudioField]) -> None:
             lines.append("")
