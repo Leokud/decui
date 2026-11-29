@@ -1,0 +1,1229 @@
+{
+  "version": 1,
+  "title": "Занавес вдохновения",
+  "app_id": "studio-olympiad-2026",
+  "entities": [
+    {
+      "name": "Room",
+      "label": "Помещения",
+      "section": "Мероприятия",
+      "fields": [
+        {
+          "name": "name",
+          "label": "Название",
+          "required": true
+        },
+        {
+          "name": "code",
+          "label": "Код",
+          "required": true,
+          "unique": true
+        },
+        {
+          "name": "parent",
+          "label": "Группа помещений",
+          "kind": "Ref",
+          "target": "Room",
+          "representation_field": "name"
+        },
+        {
+          "name": "capacity",
+          "label": "Вместимость по паспорту",
+          "kind": "Integer",
+          "min_value": "0"
+        }
+      ],
+      "table_parts": [
+        {
+          "name": "Zones",
+          "label": "Локации и места",
+          "fields": [
+            {
+              "name": "zone",
+              "label": "Локация",
+              "kind": "Ref",
+              "required": true,
+              "target": "Zone",
+              "representation_field": "name"
+            },
+            {
+              "name": "seats",
+              "label": "Количество мест",
+              "kind": "Integer",
+              "required": true,
+              "min_value": "1"
+            }
+          ],
+          "form_tab": ""
+        }
+      ],
+      "list_columns": [
+        "name",
+        "parent",
+        "capacity"
+      ]
+    },
+    {
+      "name": "EventKind",
+      "label": "Виды мероприятий",
+      "section": "Мероприятия",
+      "fields": [
+        {
+          "name": "name",
+          "label": "Название",
+          "required": true
+        },
+        {
+          "name": "code",
+          "label": "Код",
+          "required": true,
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "Event",
+      "label": "Мероприятия",
+      "kind": "Документ",
+      "section": "Мероприятия",
+      "fields": [
+        {
+          "name": "name",
+          "label": "Название",
+          "required": true
+        },
+        {
+          "name": "kind",
+          "label": "Вид мероприятия",
+          "kind": "Ref",
+          "required": true,
+          "target": "EventKind",
+          "representation_field": "name"
+        },
+        {
+          "name": "day",
+          "label": "Дата мероприятия",
+          "kind": "Date",
+          "required": true,
+          "default": "today"
+        },
+        {
+          "name": "starts",
+          "label": "Начало",
+          "kind": "Time",
+          "required": true,
+          "default": "09:00"
+        },
+        {
+          "name": "ends",
+          "label": "Окончание",
+          "kind": "Time",
+          "required": true,
+          "default": "10:00"
+        },
+        {
+          "name": "room",
+          "label": "Помещение",
+          "kind": "Ref",
+          "required": true,
+          "target": "Room",
+          "representation_field": "name"
+        },
+        {
+          "name": "description",
+          "label": "Описание",
+          "multiline": true
+        },
+        {
+          "name": "premiere",
+          "label": "Премьера",
+          "kind": "Boolean",
+          "default": "False"
+        },
+        {
+          "name": "canceled",
+          "label": "Бронь отменена",
+          "kind": "Boolean",
+          "default": "False"
+        },
+        {
+          "name": "rehearsal_for",
+          "label": "Генеральная репетиция для",
+          "kind": "Ref",
+          "target": "Event",
+          "representation_field": "name",
+          "visible": false
+        },
+        {
+          "name": "production",
+          "label": "Спектакль",
+          "kind": "Ref",
+          "target": "Production",
+          "representation_field": "name"
+        }
+      ],
+      "code": "def before_save(self, db: Database) -> None:\n    if not self.day or not self.starts or not self.ends:\n        raise ValueError(\"Укажите дату, начало и окончание мероприятия.\")\n    if not OPENS <= self.starts < self.ends <= CLOSES:\n        raise ValueError(\"Укажите интервал в пределах 09:00–23:00. Начало должно быть раньше окончания.\")\n    kind = kind_code(db, self.kind)\n    if kind != \"SHOW\":\n        self.premiere = False\n        self.production = None\n        self.Cast.clear()\n    if not self.canceled and any(\n        other.id != self.id and self.starts < other.ends and other.starts < self.ends\n        for other in active_events(db, self.room, self.day)\n    ):\n        raise ValueError(\"Помещение уже забронировано на часть выбранного интервала.\")\n    if kind == \"SHOW\" and self.production:\n        allowed = approved_cast(db, self.production)\n        roles = set()\n        for row in self.Cast:\n            role = row.get(\"role\")\n            actor = row.get(\"actor\")\n            if role in roles or role not in allowed or actor not in allowed[role]:\n                raise ValueError(\"Для каждой роли выберите одного утверждённого актёра.\")\n            roles.add(role)",
+      "numbering_prefix": "EVT",
+      "table_parts": [
+        {
+          "name": "Cast",
+          "label": "Актёры и роли на этот показ",
+          "fields": [
+            {
+              "name": "role",
+              "label": "Роль",
+              "kind": "Ref",
+              "required": true,
+              "target": "StageRole",
+              "representation_field": "name"
+            },
+            {
+              "name": "actor",
+              "label": "Актёр",
+              "kind": "Ref",
+              "required": true,
+              "target": "Actor",
+              "representation_field": "name"
+            }
+          ],
+          "form_tab": ""
+        }
+      ],
+      "list_columns": [
+        "number",
+        "name",
+        "kind",
+        "day",
+        "starts",
+        "ends",
+        "room",
+        "canceled"
+      ],
+      "form_code": "def build_extra(self, layout: QVBoxLayout) -> None:\n    row = QHBoxLayout()\n    self.rehearsal_button = QPushButton(\"Предложить генеральную репетицию\")\n    self.rehearsal_button.clicked.connect(self._offer_rehearsal)\n    row.addWidget(self.rehearsal_button)\n    self.prices_button = QPushButton(\"Цены на дату мероприятия\")\n    self.prices_button.clicked.connect(self._open_prices)\n    row.addWidget(self.prices_button)\n    row.addStretch()\n    layout.addLayout(row)\n\ndef on_open(self) -> None:\n    self._update_controls()\n    self._restrict_cast()\n\ndef on_field_changed(self, field_name: str, value: object) -> None:\n    if field_name in {\"kind\", \"production\"}:\n        self._fill_cast()\n    if field_name in {\"kind\", \"production\", \"premiere\", \"canceled\"}:\n        self._update_controls()\n\ndef on_table_changed(self, part_name: str) -> None:\n    if part_name == \"Cast\":\n        self._restrict_cast()\n\ndef _update_controls(self) -> None:\n    is_show = kind_code(self.db, self.get_value(\"kind\")) == \"SHOW\"\n    self.set_visible(\"premiere\", is_show)\n    self.set_visible(\"production\", is_show)\n    self.get_table(\"Cast\").setVisible(is_show)\n    self.prices_button.setVisible(is_show and bool(self.get_value(\"production\")))\n    self.rehearsal_button.setVisible(\n        is_show and bool(self.get_value(\"premiere\")) and not self.get_value(\"canceled\")\n    )\n\ndef _fill_cast(self) -> None:\n    production = self.get_value(\"production\")\n    options = approved_cast(self.db, production) if kind_code(self.db, self.get_value(\"kind\")) == \"SHOW\" else {}\n    self.get_table(\"Cast\").load_rows([\n        {\"role\": role, \"actor\": actors[0] if len(actors) == 1 else None}\n        for role, actors in options.items()\n    ])\n    self._restrict_cast()\n\ndef _restrict_cast(self) -> None:\n    table = self.get_table(\"Cast\").findChild(QTableWidget)\n    options = approved_cast(self.db, self.get_value(\"production\"))\n    actors = {actor.id: actor for actor in self.db.list(Actor)}\n    for row in range(table.rowCount()):\n        role = table.cellWidget(row, 0)\n        actor = table.cellWidget(row, 1)\n        if not isinstance(role, QComboBox) or not isinstance(actor, QComboBox):\n            continue\n        roles = [self.db.get(StageRole, role_id) for role_id in options]\n        populate_ref_editor(role, [item for item in roles if item is not None], \"name\")\n        self._restrict_actor(actor, actors, options.get(role.currentData(), ()))\n        role.currentIndexChanged.connect(\n            lambda _index, r=role, a=actor: self._restrict_actor(a, actors, options.get(r.currentData(), ()))\n        )\n\ndef _restrict_actor(self, editor: QComboBox, actors: dict, ids: tuple) -> None:\n    populate_ref_editor(editor, [actors[actor] for actor in ids if actor in actors], \"name\")\n\ndef _offer_rehearsal(self) -> None:\n    if not self.save():\n        return\n    premiere = self.entity\n    rooms = self.db.filter(Room, code=\"LARGE\")\n    kinds = self.db.filter(EventKind, code=\"REHEARSAL\")\n    if not rooms or not kinds:\n        self.show_warning(\"Добавьте Большой зал с кодом LARGE и вид «Репетиция» с кодом REHEARSAL.\")\n        return\n    room, kind = rooms[0], kinds[0]\n    existing = self.db.filter(Event, rehearsal_for=premiere.id, canceled=False)\n    if existing:\n        self.show_message(\"У этой премьеры уже есть генеральная репетиция: \" + str(existing[0]))\n        return\n    slot = rehearsal_slot(self.db, premiere, room.id)\n    if slot is None:\n        self.show_warning(\"Свободного интервала до премьеры в ближайшие 30 дней нет. Перенесите премьеру.\")\n        return\n    day, starts, ends = slot\n    show_event_dialog(self.form, self.db, defaults={\n        \"name\": f\"Генеральная репетиция · {premiere.name}\",\n        \"room\": room.id, \"kind\": kind.id, \"day\": day, \"starts\": starts, \"ends\": ends,\n        \"rehearsal_for\": premiere.id,\n    })\n\ndef _open_prices(self) -> None:\n    day = self.get_value(\"day\")\n    production = self.get_value(\"production\")\n    if day and production:\n        show_prices(self.form, self.db, production, day)"
+    },
+    {
+      "name": "Production",
+      "label": "Спектакли",
+      "section": "Постановка спектаклей",
+      "fields": [
+        {
+          "name": "name",
+          "label": "Название",
+          "required": true
+        },
+        {
+          "name": "description",
+          "label": "Описание",
+          "multiline": true
+        },
+        {
+          "name": "venue",
+          "label": "Место проведения",
+          "kind": "Ref",
+          "target": "Room",
+          "representation_field": "name"
+        }
+      ],
+      "code": "def before_save(self, db: Database) -> None:\n    room = db.get(Room, self.venue) if self.venue else None\n    if room is not None and room.code not in {\"LARGE\", \"SMALL\"}:\n        raise ValueError(\"Для спектакля выберите Большой или Малый зал.\")",
+      "form_code": "def on_open(self) -> None:\n    halls = self.db.filter(Room, code__in=(\"LARGE\", \"SMALL\"), order_by=\"name\")\n    populate_ref_editor(self.get_widget(\"venue\"), halls, \"name\")"
+    },
+    {
+      "name": "StageRole",
+      "label": "Роли",
+      "section": "Постановка спектаклей",
+      "fields": [
+        {
+          "name": "name",
+          "label": "Название",
+          "required": true
+        },
+        {
+          "name": "production",
+          "label": "Спектакль",
+          "kind": "Ref",
+          "required": true,
+          "target": "Production",
+          "related_list": "Роли спектакля",
+          "representation_field": "name"
+        },
+        {
+          "name": "description",
+          "label": "Описание",
+          "multiline": true
+        },
+        {
+          "name": "requirements",
+          "label": "Требования к актёру",
+          "multiline": true
+        }
+      ]
+    },
+    {
+      "name": "Actor",
+      "label": "Актёры",
+      "section": "Постановка спектаклей",
+      "fields": [
+        {
+          "name": "name",
+          "label": "ФИО",
+          "required": true
+        },
+        {
+          "name": "employment",
+          "label": "Тип актёра",
+          "kind": "Choice",
+          "required": true,
+          "choices": "STAFF: Штатный, GUEST: Внешний",
+          "default": "STAFF"
+        }
+      ]
+    },
+    {
+      "name": "Audition",
+      "label": "Заявки на пробы",
+      "kind": "Документ",
+      "section": "Постановка спектаклей",
+      "fields": [
+        {
+          "name": "event",
+          "label": "Мероприятие",
+          "kind": "Ref",
+          "required": true,
+          "target": "Event",
+          "representation_field": "name"
+        },
+        {
+          "name": "production",
+          "label": "Спектакль",
+          "kind": "Ref",
+          "required": true,
+          "target": "Production",
+          "representation_field": "name"
+        },
+        {
+          "name": "role",
+          "label": "Роль",
+          "kind": "Ref",
+          "required": true,
+          "target": "StageRole",
+          "choice_filter": {
+            "production": "production"
+          },
+          "representation_field": "name"
+        },
+        {
+          "name": "actor",
+          "label": "Актёр",
+          "kind": "Ref",
+          "required": true,
+          "target": "Actor",
+          "representation_field": "name"
+        },
+        {
+          "name": "status",
+          "label": "Статус",
+          "kind": "Choice",
+          "required": true,
+          "choices": "ABSENT: Не пришёл, APPROVED: Утверждён, REJECTED: Отклонён",
+          "default": "ABSENT"
+        },
+        {
+          "name": "comment",
+          "label": "Комментарий",
+          "multiline": true
+        }
+      ],
+      "code": "def before_save(self, db: Database) -> None:\n    event = db.get(Event, self.event) if self.event else None\n    role = db.get(StageRole, self.role) if self.role else None\n    if not event or kind_code(db, event.kind) != \"AUDITION\":\n        raise ValueError(\"Выберите мероприятие с видом «Пробы».\")\n    if not role or role.production != self.production:\n        raise ValueError(\"Выберите роль из указанного спектакля.\")",
+      "numbering_prefix": "AUD",
+      "form_code": "def on_open(self) -> None:\n    kinds = self.db.filter(EventKind, code=\"AUDITION\")\n    events = self.db.filter(Event, kind=kinds[0].id) if kinds else []\n    populate_ref_editor(self.get_widget(\"event\"), events, \"name\")"
+    },
+    {
+      "name": "Zone",
+      "label": "Локации залов",
+      "section": "Финансы",
+      "fields": [
+        {
+          "name": "name",
+          "label": "Название",
+          "required": true
+        },
+        {
+          "name": "code",
+          "label": "Код",
+          "required": true,
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "CostCategory",
+      "label": "Категории затрат",
+      "section": "Финансы",
+      "fields": [
+        {
+          "name": "name",
+          "label": "Название",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "CostRevision",
+      "label": "Установка затрат",
+      "kind": "Документ",
+      "section": "Финансы",
+      "fields": [
+        {
+          "name": "production",
+          "label": "Спектакль",
+          "kind": "Ref",
+          "required": true,
+          "target": "Production",
+          "representation_field": "name"
+        },
+        {
+          "name": "category",
+          "label": "Категория затрат",
+          "kind": "Ref",
+          "required": true,
+          "target": "CostCategory",
+          "representation_field": "name"
+        },
+        {
+          "name": "amount",
+          "label": "Сумма, ₽",
+          "kind": "Decimal",
+          "required": true,
+          "min_value": "0"
+        }
+      ],
+      "code": "def before_save(self, db: Database) -> None:\n    require_draft(db, self)",
+      "numbering_prefix": "COST",
+      "movements": [
+        {
+          "register": "CostHistory",
+          "table_part": "",
+          "income": true,
+          "mapping": {
+            "production": "header:production",
+            "category": "header:category",
+            "amount": "header:amount"
+          },
+          "period_field": "date"
+        }
+      ]
+    },
+    {
+      "name": "PricePlan",
+      "label": "Установка цен на билеты",
+      "kind": "Документ",
+      "section": "Финансы",
+      "fields": [
+        {
+          "name": "production",
+          "label": "Спектакль",
+          "kind": "Ref",
+          "required": true,
+          "target": "Production",
+          "representation_field": "name"
+        },
+        {
+          "name": "profit",
+          "label": "Желаемая чистая прибыль, ₽",
+          "kind": "Decimal",
+          "required": true,
+          "default": "50000",
+          "min_value": "0"
+        }
+      ],
+      "code": "def before_save(self, db: Database) -> None:\n    require_draft(db, self)\n    self.Prices.clear()\n    if not self.posted:\n        return\n\n    production = db.get(Production, self.production)\n    room = db.get(Room, production.venue) if production and production.venue else None\n    if not room or not room.Zones:\n        raise ValueError(\"Укажите зал спектакля и заполните локации зала.\")\n    capacities = {row[\"zone\"]: row[\"seats\"] for row in room.Zones}\n    if len(capacities) != len(room.Zones) or any((seats or 0) < 1 for seats in capacities.values()):\n        raise ValueError(\"Укажите каждую локацию один раз и заполните число мест.\")\n    zones = {item.id: item.code for item in db.list(Zone)}\n    coefficients = {\"PARTERRE\": Money(\"1.2\"), \"AMPHI\": Money(\"1\"), \"BALCONY\": Money(\"0.8\")}\n    expected = set(coefficients) if room.code == \"LARGE\" else {\"PARTERRE\"}\n    if {zones.get(zone) for zone in capacities} != expected:\n        raise ValueError(\"Проверьте набор локаций выбранного зала.\")\n    if room.code == \"SMALL\":\n        coefficients[\"PARTERRE\"] = Money(\"1\")\n\n    latest = {}\n    for row in get_records(db, CostHistory, on_date=self.date.date(), production=self.production, desc=True):\n        latest.setdefault(row[\"category\"], row[\"amount\"])\n    if not latest:\n        raise ValueError(\"Сначала проведите затраты на этот спектакль.\")\n    base = (sum(latest.values(), Money(0)) + self.profit) / sum(capacities.values())\n    for zone in capacities:\n        price = (base * coefficients[zones[zone]]).quantize(Money(\"1\"), rounding=ROUND_DOWN)\n        self.Prices.append({\"zone\": zone, \"price\": price})",
+      "numbering_prefix": "PRICE",
+      "table_parts": [
+        {
+          "name": "Prices",
+          "label": "Рассчитанные цены",
+          "fields": [
+            {
+              "name": "zone",
+              "label": "Локация",
+              "kind": "Ref",
+              "target": "Zone",
+              "read_only": true,
+              "representation_field": "name"
+            },
+            {
+              "name": "price",
+              "label": "Цена, ₽",
+              "kind": "Decimal",
+              "read_only": true,
+              "scale": 0
+            }
+          ],
+          "form_tab": ""
+        }
+      ],
+      "movements": [
+        {
+          "register": "PriceHistory",
+          "table_part": "Prices",
+          "income": true,
+          "mapping": {
+            "production": "header:production",
+            "zone": "row:zone",
+            "price": "row:price"
+          },
+          "period_field": "date"
+        }
+      ]
+    }
+  ],
+  "logic": "def require_draft(db: Database, doc) -> None:\n    if doc.posted and doc.id is not None:\n        saved = db.get(type(doc), doc.id)\n        if saved is not None and saved.posted:\n            raise ValueError(\"Снимите проведение перед изменением документа.\")\n\n\ndef approved_cast(db: Database, production: int | None) -> dict[int, tuple[int, ...]]:\n    if production is None:\n        return {}\n    result = {}\n    for row in db.filter(Audition, production=production, status=\"APPROVED\", order_by=\"role\"):\n        result.setdefault(row.role, {})[row.actor] = None\n    return {role: tuple(actors) for role, actors in result.items()}\n\n\n@report\nclass ApprovedCasting(Report):\n    title = \"Утверждённые актёры на роль\"\n    __section__ = PRODUCTIONS\n    auto_run = True\n    group_by = (\"production\", \"role\")\n    selected = RefParam(\"Спектакль\", Production, from_record=True)\n    columns: ClassVar[list[Column]] = [\n        Column(\"Спектакль\", \"production\"), Column(\"Роль\", \"role\"), Column(\"Актёр\", \"actor\"),\n    ]\n\n    def execute(self, db: Database, **params: object) -> list[dict[str, object]]:\n        shows = {item.id: item.name for item in db.list(Production)}\n        roles = {item.id: item.name for item in db.list(StageRole)}\n        actors = {item.id: item.name for item in db.list(Actor)}\n        selected = params.get(\"selected\")\n        ids = [selected] if isinstance(selected, int) else shows\n        return [\n            {\"production\": shows[show], \"role\": roles[role], \"actor\": actors[actor]}\n            for show in ids if show in shows\n            for role, choices in approved_cast(db, show).items() if role in roles\n            for actor in choices if actor in actors\n        ]\n\n\ndef show_event_dialog(parent, db: Database, *, record_id=None, defaults=None) -> None:\n    class EventDialog(QDialog):\n        def reject(self) -> None:\n            if form._confirm_close():\n                super().reject()\n\n    dialog = EventDialog(parent)\n    dialog.setWindowTitle(\"Карточка мероприятия\")\n    dialog.resize(880, 690)\n    form = AutoForm(Event, db, dialog)\n    form.closed.connect(dialog.accept)\n    QVBoxLayout(dialog).addWidget(form)\n    if record_id is None:\n        form.load_new(defaults)\n    elif db.get(Event, record_id) is not None:\n        form.load_by_id(record_id)\n    else:\n        dialog.deleteLater()\n        return\n    dialog.exec()\n    dialog.deleteLater()\n\n\ndef show_prices(parent, db: Database, production: int, day: date) -> None:\n    dialog = QDialog(parent)\n    dialog.setWindowTitle(\"Цены на дату мероприятия\")\n    dialog.resize(850, 520)\n    layout = QVBoxLayout(dialog)\n    view = ReportView(PricesAtDate, db, dialog, initial_refs={\"selected\": production})\n    date_editor = view.findChild(QDateEdit)\n    date_editor.setDate(QDate(day.year, day.month, day.day))\n    view.refresh()\n    layout.addWidget(view)\n    close = QPushButton(\"Закрыть\")\n    close.clicked.connect(dialog.accept)\n    layout.addWidget(close)\n    dialog.exec()\n    dialog.deleteLater()\n\n\ndef show_calendar(parent, db: Database) -> None:\n    dialog = QDialog(parent)\n    dialog.setWindowTitle(\"Календарь мероприятий\")\n    dialog.resize(930, 680)\n    layout = QVBoxLayout(dialog)\n    calendar = QCalendarWidget()\n    calendar.setLocale(QLocale(QLocale.Language.Russian))\n    calendar.setGridVisible(True)\n    layout.addWidget(calendar)\n    title = QLabel()\n    layout.addWidget(title)\n    table = QTableWidget(0, 4)\n    table.setHorizontalHeaderLabels([\"Дата\", \"Время\", \"Мероприятие\", \"Помещение\"])\n    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)\n    table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)\n    table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)\n    layout.addWidget(table, 1)\n    row = QHBoxLayout()\n    month = QPushButton(\"Показать весь месяц\")\n    close = QPushButton(\"Закрыть\")\n    row.addWidget(month)\n    row.addStretch()\n    row.addWidget(close)\n    layout.addLayout(row)\n\n    def refresh(day: QDate | None = None) -> None:\n        first = QDate(calendar.yearShown(), calendar.monthShown(), 1)\n        last = first.addMonths(1).addDays(-1)\n        events = db.filter(Event, canceled=False, day__date_range=(first.toPython(), last.toPython()))\n        rooms = {room.id: room.name for room in db.list(Room)}\n        calendar.setDateTextFormat(QDate(), QTextCharFormat())\n        marker = QTextCharFormat()\n        marker.setBackground(QColor(\"#187b6d\"))\n        marker.setForeground(QColor(\"white\"))\n        for item in events:\n            calendar.setDateTextFormat(QDate(item.day.year, item.day.month, item.day.day), marker)\n        visible = [item for item in events if day is None or item.day == day.toPython()]\n        title.setText((day or first).toString(\"dd.MM.yyyy\" if day else \"MM.yyyy\") + f\" · Мероприятий: {len(visible)}\")\n        table.setRowCount(len(visible))\n        for index, item in enumerate(sorted(visible, key=lambda event: (event.day, event.starts))):\n            values = (\n                item.day.strftime(\"%d.%m.%Y\"), f\"{item.starts:%H:%M}–{item.ends:%H:%M}\",\n                item.name, rooms.get(item.room, \"\"),\n            )\n            for column, value in enumerate(values):\n                cell = QTableWidgetItem(value)\n                cell.setData(Qt.ItemDataRole.UserRole, item.id)\n                table.setItem(index, column, cell)\n\n    def open_event(row_index: int, column: int) -> None:\n        record_id = table.item(row_index, column).data(Qt.ItemDataRole.UserRole)\n        show_event_dialog(dialog, db, record_id=record_id)\n        refresh()\n\n    calendar.clicked.connect(refresh)\n    calendar.currentPageChanged.connect(lambda _year, _month: refresh())\n    month.clicked.connect(lambda: refresh())\n    table.cellClicked.connect(open_event)\n    close.clicked.connect(dialog.accept)\n    refresh()\n    dialog.exec()\n    dialog.deleteLater()\n\n\n# Use today when a report is opened from the navigation or a production.\nCostsAtDate.through.default = date.today\nPricesAtDate.through.default = date.today\n\ndef configure_app(app: ERPApplication) -> None:\n    window = app.main_window\n    nav = window.findChild(NavigationPanel, \"navigation\")\n    branches = {nav.topLevelItem(i).text(0): nav.topLevelItem(i) for i in range(nav.topLevelItemCount())}\n    for label in (EVENTS, PRODUCTIONS, FINANCE):\n        if label not in branches:\n            branches[label] = QTreeWidgetItem(nav, [label])\n            branches[label].setExpanded(True)\n    nav._add_item(\"Помещения\", Room, branches[PRODUCTIONS])\n    nav._add_item(\"Помещения\", Room, branches[FINANCE])\n    nav._add_item(\"Виды мероприятий\", EventKind, branches[PRODUCTIONS])\n    nav._add_item(\"Мероприятия\", Event, branches[PRODUCTIONS])\n    nav._add_item(\"Спектакли\", Production, branches[EVENTS])\n    nav._add_item(\"Роли\", StageRole, branches[EVENTS])\n    calendar = QTreeWidgetItem(branches[EVENTS], [\"Календарь мероприятий\"])\n\n    def open_calendar(item: QTreeWidgetItem, _column: int) -> None:\n        if item is calendar:\n            show_calendar(window, app.database)\n            window._refresh_active_view()\n\n    nav.itemClicked.connect(open_calendar)\n    nav.itemActivated.connect(open_calendar)",
+  "imports": "from datetime import date, datetime as DateTime, time, timedelta\nfrom decimal import Decimal as Money, ROUND_DOWN\nfrom typing import ClassVar\n\nfrom PySide6.QtCore import QDate, QLocale, Qt\nfrom PySide6.QtGui import QColor, QTextCharFormat\nfrom PySide6.QtWidgets import (\n    QCalendarWidget, QComboBox, QDateEdit, QDialog, QHBoxLayout, QHeaderView,\n    QLabel, QPushButton, QTableWidget, QTableWidgetItem, QTreeWidgetItem,\n    QVBoxLayout,\n)\n\nfrom decui import Column, Database, DateParam, RefParam, Report, get_records, report\nfrom decui.ui.editors import populate_ref_editor\nfrom decui.ui.form import AutoForm\nfrom decui.ui.navigation import NavigationPanel\nfrom decui.ui.report_view import ReportView\n\nEVENTS = \"Мероприятия\"\nPRODUCTIONS = \"Постановка спектаклей\"\nFINANCE = \"Финансы\"\nOPENS = time(9)\nCLOSES = time(23)\n\n\ndef kind_code(db: Database, kind_id: int | None) -> str:\n    kind = db.get(EventKind, kind_id) if kind_id else None\n    return kind.code if kind else \"\"\n\n\ndef active_events(db: Database, room: int, day: date):\n    return db.filter(Event, room=room, day=day, canceled=False, order_by=\"starts\")\n\n\ndef rehearsal_slot(db: Database, premiere, room: int):\n    \"\"\"Prefer the premiere's time the previous day, then the nearest earlier gap.\"\"\"\n    until = premiere.day - timedelta(days=1)\n    earliest = max(date.today(), until - timedelta(days=30))\n    duration = (\n        DateTime.combine(premiere.day, premiere.ends) - DateTime.combine(premiere.day, premiere.starts)\n    )\n    candidate = until\n    while candidate >= earliest:\n        floor = DateTime.combine(candidate, OPENS)\n        if candidate == date.today():\n            floor = max(floor, DateTime.now().replace(second=0, microsecond=0) + timedelta(minutes=1))\n        ceil = DateTime.combine(candidate, CLOSES)\n        occupied = active_events(db, room, candidate)\n        desired = DateTime.combine(candidate, premiere.starts)\n        desired_end = desired + duration\n        if candidate == until and floor <= desired and desired_end <= ceil and not any(\n            item.starts < desired_end.time() and desired.time() < item.ends for item in occupied\n        ):\n            return candidate, desired.time(), desired_end.time()\n\n        gaps = []\n        start = floor\n        for item in occupied:\n            stop = DateTime.combine(candidate, item.starts)\n            if stop - start >= duration:\n                gaps.append(stop)\n            start = max(start, DateTime.combine(candidate, item.ends))\n        if ceil - start >= duration:\n            gaps.append(ceil)\n        if gaps:\n            finish = gaps[-1]\n            return candidate, (finish - duration).time(), finish.time()\n        candidate -= timedelta(days=1)\n    return None",
+  "reports": [
+    {
+      "name": "CostsAtDate",
+      "title": "Затраты на спектакль",
+      "entity": "CostHistory",
+      "columns": [
+        "production",
+        "category",
+        "amount"
+      ],
+      "ref_filter": "production",
+      "source_kind": "register",
+      "as_of": true,
+      "totals": true,
+      "section": "Финансы",
+      "column_options": {
+        "amount": {
+          "suffix": " ₽"
+        }
+      },
+      "latest_only": true
+    },
+    {
+      "name": "PricesAtDate",
+      "title": "Цены на спектакль",
+      "entity": "PriceHistory",
+      "columns": [
+        "production",
+        "zone",
+        "price"
+      ],
+      "ref_filter": "production",
+      "source_kind": "register",
+      "as_of": true,
+      "section": "Финансы",
+      "ref_filter_from_record": true,
+      "column_options": {
+        "price": {
+          "format": "{:,.0f}",
+          "suffix": " ₽"
+        }
+      },
+      "latest_only": true
+    }
+  ],
+  "registers": [
+    {
+      "name": "CostHistory",
+      "kind": "Сведения",
+      "members": [
+        {
+          "name": "production",
+          "label": "Спектакль",
+          "kind": "Измерение",
+          "value_type": "Ссылка",
+          "target": "Production",
+          "required": true,
+          "representation_field": ""
+        },
+        {
+          "name": "category",
+          "label": "Категория затрат",
+          "kind": "Измерение",
+          "value_type": "Ссылка",
+          "target": "CostCategory",
+          "required": true,
+          "representation_field": ""
+        },
+        {
+          "name": "amount",
+          "label": "Затраты",
+          "kind": "Ресурс",
+          "value_type": "Десятичное",
+          "target": "",
+          "required": true,
+          "representation_field": ""
+        }
+      ]
+    },
+    {
+      "name": "PriceHistory",
+      "kind": "Сведения",
+      "members": [
+        {
+          "name": "production",
+          "label": "Спектакль",
+          "kind": "Измерение",
+          "value_type": "Ссылка",
+          "target": "Production",
+          "required": true,
+          "representation_field": ""
+        },
+        {
+          "name": "zone",
+          "label": "Локация",
+          "kind": "Измерение",
+          "value_type": "Ссылка",
+          "target": "Zone",
+          "required": true,
+          "representation_field": ""
+        },
+        {
+          "name": "price",
+          "label": "Цена",
+          "kind": "Ресурс",
+          "value_type": "Десятичное",
+          "target": "",
+          "required": true,
+          "representation_field": ""
+        }
+      ]
+    }
+  ],
+  "initial_data": [
+    {
+      "key": "parterre",
+      "entity": "Zone",
+      "values": {
+        "name": "Партер",
+        "code": "PARTERRE"
+      }
+    },
+    {
+      "key": "amphi",
+      "entity": "Zone",
+      "values": {
+        "name": "Амфитеатр",
+        "code": "AMPHI"
+      }
+    },
+    {
+      "key": "balcony",
+      "entity": "Zone",
+      "values": {
+        "name": "Балкон",
+        "code": "BALCONY"
+      }
+    },
+    {
+      "key": "halls",
+      "entity": "Room",
+      "values": {
+        "name": "Залы",
+        "code": "HALLS"
+      }
+    },
+    {
+      "key": "large",
+      "entity": "Room",
+      "values": {
+        "name": "Большой зал",
+        "code": "LARGE",
+        "parent": "halls",
+        "capacity": "150"
+      },
+      "tables": {
+        "Zones": [
+          {
+            "zone": "parterre",
+            "seats": "120"
+          },
+          {
+            "zone": "amphi",
+            "seats": "90"
+          },
+          {
+            "zone": "balcony",
+            "seats": "90"
+          }
+        ]
+      }
+    },
+    {
+      "key": "small",
+      "entity": "Room",
+      "values": {
+        "name": "Малый зал",
+        "code": "SMALL",
+        "parent": "halls",
+        "capacity": "50"
+      },
+      "tables": {
+        "Zones": [
+          {
+            "zone": "parterre",
+            "seats": "50"
+          }
+        ]
+      }
+    },
+    {
+      "key": "dress_1",
+      "entity": "Room",
+      "values": {
+        "name": "Гримёрная № 1",
+        "code": "DRESS_1"
+      }
+    },
+    {
+      "key": "dress_2",
+      "entity": "Room",
+      "values": {
+        "name": "Гримёрная № 2",
+        "code": "DRESS_2"
+      }
+    },
+    {
+      "key": "dress_3",
+      "entity": "Room",
+      "values": {
+        "name": "Гримёрная № 3",
+        "code": "DRESS_3"
+      }
+    },
+    {
+      "key": "props",
+      "entity": "Room",
+      "values": {
+        "name": "Реквизиторская",
+        "code": "PROPS"
+      }
+    },
+    {
+      "key": "storage",
+      "entity": "Room",
+      "values": {
+        "name": "Хранилище декораций и костюмов",
+        "code": "STORAGE"
+      }
+    },
+    {
+      "key": "office",
+      "entity": "Room",
+      "values": {
+        "name": "Административные кабинеты",
+        "code": "OFFICE"
+      }
+    },
+    {
+      "key": "director",
+      "entity": "Room",
+      "values": {
+        "name": "Кабинет режиссёра",
+        "code": "DIRECTOR",
+        "parent": "office"
+      }
+    },
+    {
+      "key": "art",
+      "entity": "Room",
+      "values": {
+        "name": "Художественный кабинет",
+        "code": "ART",
+        "parent": "office"
+      }
+    },
+    {
+      "key": "accounts",
+      "entity": "Room",
+      "values": {
+        "name": "Бухгалтерия",
+        "code": "ACCOUNTS",
+        "parent": "office"
+      }
+    },
+    {
+      "key": "kind_show",
+      "entity": "EventKind",
+      "values": {
+        "name": "Спектакль",
+        "code": "SHOW"
+      }
+    },
+    {
+      "key": "kind_staging",
+      "entity": "EventKind",
+      "values": {
+        "name": "Постановка",
+        "code": "STAGING"
+      }
+    },
+    {
+      "key": "kind_audition",
+      "entity": "EventKind",
+      "values": {
+        "name": "Пробы",
+        "code": "AUDITION"
+      }
+    },
+    {
+      "key": "kind_rehearsal",
+      "entity": "EventKind",
+      "values": {
+        "name": "Репетиция",
+        "code": "REHEARSAL"
+      }
+    },
+    {
+      "key": "kind_festival",
+      "entity": "EventKind",
+      "values": {
+        "name": "Фестиваль",
+        "code": "FESTIVAL"
+      }
+    },
+    {
+      "key": "kind_concert",
+      "entity": "EventKind",
+      "values": {
+        "name": "Концерт",
+        "code": "CONCERT"
+      }
+    },
+    {
+      "key": "kolobok",
+      "entity": "Production",
+      "values": {
+        "name": "Колобок",
+        "description": "Семейный спектакль по русской народной сказке.",
+        "venue": "large"
+      }
+    },
+    {
+      "key": "snow",
+      "entity": "Production",
+      "values": {
+        "name": "Снегурочка",
+        "description": "Дополнительная постановка для проверки отбора.",
+        "venue": "small"
+      }
+    },
+    {
+      "key": "bun",
+      "entity": "StageRole",
+      "values": {
+        "name": "Колобок",
+        "production": "kolobok",
+        "description": "Персонаж «Колобок».",
+        "requirements": "Чёткая дикция и готовность посещать репетиции."
+      }
+    },
+    {
+      "key": "grandpa",
+      "entity": "StageRole",
+      "values": {
+        "name": "Дедушка",
+        "production": "kolobok",
+        "description": "Персонаж «Дедушка».",
+        "requirements": "Чёткая дикция и готовность посещать репетиции."
+      }
+    },
+    {
+      "key": "grandma",
+      "entity": "StageRole",
+      "values": {
+        "name": "Бабушка",
+        "production": "kolobok",
+        "description": "Персонаж «Бабушка».",
+        "requirements": "Чёткая дикция и готовность посещать репетиции."
+      }
+    },
+    {
+      "key": "fox",
+      "entity": "StageRole",
+      "values": {
+        "name": "Лиса",
+        "production": "kolobok",
+        "description": "Персонаж «Лиса».",
+        "requirements": "Чёткая дикция и готовность посещать репетиции."
+      }
+    },
+    {
+      "key": "maiden",
+      "entity": "StageRole",
+      "values": {
+        "name": "Снегурочка",
+        "production": "snow",
+        "description": "Главная героиня."
+      }
+    },
+    {
+      "key": "actor_1",
+      "entity": "Actor",
+      "values": {
+        "name": "Витя Зайцев",
+        "employment": "STAFF"
+      }
+    },
+    {
+      "key": "actor_2",
+      "entity": "Actor",
+      "values": {
+        "name": "Ваня Сорокин",
+        "employment": "STAFF"
+      }
+    },
+    {
+      "key": "actor_3",
+      "entity": "Actor",
+      "values": {
+        "name": "Сережа Василенко",
+        "employment": "STAFF"
+      }
+    },
+    {
+      "key": "actor_4",
+      "entity": "Actor",
+      "values": {
+        "name": "Пётр Василенко",
+        "employment": "STAFF"
+      }
+    },
+    {
+      "key": "actor_5",
+      "entity": "Actor",
+      "values": {
+        "name": "Илья Григорьев",
+        "employment": "STAFF"
+      }
+    },
+    {
+      "key": "actor_6",
+      "entity": "Actor",
+      "values": {
+        "name": "Ксения Соколова",
+        "employment": "GUEST"
+      }
+    },
+    {
+      "key": "actor_7",
+      "entity": "Actor",
+      "values": {
+        "name": "Юлия Медведева",
+        "employment": "GUEST"
+      }
+    },
+    {
+      "key": "actor_8",
+      "entity": "Actor",
+      "values": {
+        "name": "Полина Михайлова",
+        "employment": "GUEST"
+      }
+    },
+    {
+      "key": "actor_9",
+      "entity": "Actor",
+      "values": {
+        "name": "Арина Самойлова",
+        "employment": "GUEST"
+      }
+    },
+    {
+      "key": "premiere",
+      "entity": "Event",
+      "values": {
+        "name": "Премьера «Колобка»",
+        "kind": "kind_show",
+        "day": "2026-03-19",
+        "starts": "19:00",
+        "ends": "22:00",
+        "room": "large",
+        "premiere": "true",
+        "production": "kolobok"
+      }
+    },
+    {
+      "key": "tryout",
+      "entity": "Event",
+      "values": {
+        "name": "Пробы на «Колобка»",
+        "kind": "kind_audition",
+        "day": "2026-03-08",
+        "starts": "10:00",
+        "ends": "12:00",
+        "room": "small"
+      }
+    },
+    {
+      "key": "rehearsal",
+      "entity": "Event",
+      "values": {
+        "name": "Репетиция «Колобка»",
+        "kind": "kind_rehearsal",
+        "day": "2026-03-16",
+        "starts": "13:00",
+        "ends": "15:00",
+        "room": "small"
+      }
+    },
+    {
+      "key": "festival",
+      "entity": "Event",
+      "values": {
+        "name": "Весенний фестиваль",
+        "kind": "kind_festival",
+        "day": "2026-03-22",
+        "starts": "15:00",
+        "ends": "18:00",
+        "room": "large"
+      }
+    },
+    {
+      "key": "application_1",
+      "entity": "Audition",
+      "values": {
+        "date": "2026-03-08T10:01:00",
+        "event": "tryout",
+        "production": "kolobok",
+        "role": "bun",
+        "actor": "actor_1",
+        "status": "APPROVED"
+      }
+    },
+    {
+      "key": "application_2",
+      "entity": "Audition",
+      "values": {
+        "date": "2026-03-08T10:02:00",
+        "event": "tryout",
+        "production": "kolobok",
+        "role": "bun",
+        "actor": "actor_2",
+        "status": "APPROVED"
+      }
+    },
+    {
+      "key": "application_3",
+      "entity": "Audition",
+      "values": {
+        "date": "2026-03-08T10:03:00",
+        "event": "tryout",
+        "production": "kolobok",
+        "role": "grandpa",
+        "actor": "actor_3",
+        "status": "APPROVED"
+      }
+    },
+    {
+      "key": "application_4",
+      "entity": "Audition",
+      "values": {
+        "date": "2026-03-08T10:04:00",
+        "event": "tryout",
+        "production": "kolobok",
+        "role": "grandma",
+        "actor": "actor_6",
+        "status": "APPROVED"
+      }
+    },
+    {
+      "key": "application_5",
+      "entity": "Audition",
+      "values": {
+        "date": "2026-03-08T10:05:00",
+        "event": "tryout",
+        "production": "kolobok",
+        "role": "fox",
+        "actor": "actor_7",
+        "status": "APPROVED"
+      }
+    },
+    {
+      "key": "application_6",
+      "entity": "Audition",
+      "values": {
+        "date": "2026-03-08T10:06:00",
+        "event": "tryout",
+        "production": "kolobok",
+        "role": "bun",
+        "actor": "actor_4",
+        "status": "REJECTED"
+      }
+    },
+    {
+      "key": "application_7",
+      "entity": "Audition",
+      "values": {
+        "date": "2026-03-08T10:07:00",
+        "event": "tryout",
+        "production": "kolobok",
+        "role": "fox",
+        "actor": "actor_8",
+        "status": "ABSENT"
+      }
+    },
+    {
+      "key": "show_1",
+      "entity": "Event",
+      "values": {
+        "name": "Показ «Колобка» · состав 1",
+        "kind": "kind_show",
+        "day": "2026-03-20",
+        "starts": "19:00",
+        "ends": "21:00",
+        "room": "large",
+        "production": "kolobok"
+      },
+      "tables": {
+        "Cast": [
+          {
+            "role": "bun",
+            "actor": "actor_1"
+          },
+          {
+            "role": "grandpa",
+            "actor": "actor_3"
+          },
+          {
+            "role": "grandma",
+            "actor": "actor_6"
+          },
+          {
+            "role": "fox",
+            "actor": "actor_7"
+          }
+        ]
+      }
+    },
+    {
+      "key": "show_2",
+      "entity": "Event",
+      "values": {
+        "name": "Показ «Колобка» · состав 2",
+        "kind": "kind_show",
+        "day": "2026-03-21",
+        "starts": "19:00",
+        "ends": "21:00",
+        "room": "large",
+        "production": "kolobok"
+      },
+      "tables": {
+        "Cast": [
+          {
+            "role": "bun",
+            "actor": "actor_2"
+          },
+          {
+            "role": "grandpa",
+            "actor": "actor_3"
+          },
+          {
+            "role": "grandma",
+            "actor": "actor_6"
+          },
+          {
+            "role": "fox",
+            "actor": "actor_7"
+          }
+        ]
+      }
+    },
+    {
+      "key": "decor",
+      "entity": "CostCategory",
+      "values": {
+        "name": "Декорации и костюмы"
+      }
+    },
+    {
+      "key": "cost_decor",
+      "entity": "CostRevision",
+      "values": {
+        "production": "kolobok",
+        "category": "decor",
+        "amount": "150000",
+        "date": "2026-03-10T12:00:00"
+      },
+      "post": true
+    },
+    {
+      "key": "wages",
+      "entity": "CostCategory",
+      "values": {
+        "name": "Зарплата"
+      }
+    },
+    {
+      "key": "cost_wages",
+      "entity": "CostRevision",
+      "values": {
+        "production": "kolobok",
+        "category": "wages",
+        "amount": "200000",
+        "date": "2026-03-10T12:00:00"
+      },
+      "post": true
+    },
+    {
+      "key": "ads",
+      "entity": "CostCategory",
+      "values": {
+        "name": "Реклама и продвижение"
+      }
+    },
+    {
+      "key": "cost_ads",
+      "entity": "CostRevision",
+      "values": {
+        "production": "kolobok",
+        "category": "ads",
+        "amount": "100000",
+        "date": "2026-03-10T12:00:00"
+      },
+      "post": true
+    },
+    {
+      "key": "other",
+      "entity": "CostCategory",
+      "values": {
+        "name": "Прочие расходы"
+      }
+    },
+    {
+      "key": "cost_other",
+      "entity": "CostRevision",
+      "values": {
+        "production": "kolobok",
+        "category": "other",
+        "amount": "50000",
+        "date": "2026-03-10T12:00:00"
+      },
+      "post": true
+    },
+    {
+      "key": "initial_ads",
+      "entity": "CostRevision",
+      "values": {
+        "production": "kolobok",
+        "category": "ads",
+        "amount": "50000",
+        "date": "2026-03-01T12:00:00"
+      },
+      "post": true
+    },
+    {
+      "key": "initial_prices",
+      "entity": "PricePlan",
+      "values": {
+        "production": "kolobok",
+        "profit": "50000",
+        "date": "2026-03-11T12:00:00"
+      },
+      "post": true
+    }
+  ],
+  "start_target": "Event"
+}

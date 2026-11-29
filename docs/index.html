@@ -824,6 +824,7 @@
       </a>
     </div>
     <div class="header-actions">
+      <a href="#step-12" class="btn-link header-quick-link">🏆 Финал 2025/26 (300/300)</a>
       <a href="#step-11" class="btn-link header-quick-link">🎨 Гайд по Studio</a>
       <a href="#step-10" class="btn-link header-quick-link">📘 Полный гайд</a>
       <a href="https://github.com/Leokud/decui" target="_blank" class="btn-link" aria-label="GitHub">
@@ -904,6 +905,10 @@
         <a class="nav-item" href="#step-11">
           <div class="nav-step-badge">11</div>
           <span>Гайд по DECUI Studio</span>
+        </a>
+        <a class="nav-item" href="#step-12">
+          <div class="nav-step-badge">12</div>
+          <span>Финал 2025/26 (300/300)</span>
         </a>
       </nav>
 
@@ -3100,6 +3105,90 @@ uv run --locked decui studio [папка_проекта | app.py | project.decui
 
         <div class="step-footer">
           <button class="btn btn-secondary" onclick="goToStep(10)">⬅ Назад к полному гайду</button>
+          <button class="btn btn-primary" onclick="goToStep(12)">Далее: Финал 2025/26 (300/300) ➜</button>
+        </div>
+      </section>
+
+      <!-- STEP 12 -->
+      <section class="step-section" id="step-12">
+        <div class="step-tag">Олимпиада «Наше будущее / Физтех.Код будущего»</div>
+        <h1>Финал 2025/26 на 300/300 баллов в DECUI Studio</h1>
+        <p>Пошаговое руководство по выполнению всех трёх сессий промышленного тура финала 2025/26
+          (<a href="https://uc1.1c.ru/files/olimp/Sbornik2025_2026.pdf#page=54" style="color: var(--primary)" target="_blank">Сборник заданий, с. 54–82</a>)
+          в <b>DECUI Studio</b> с разбалловкой каждого действия. Готовый эталонный проект:
+          <a href="https://github.com/Leokud/decui/blob/master/examples/studio_olympiad_2026/theater.decui.json" style="color: var(--primary)" target="_blank"><code>examples/studio_olympiad_2026/theater.decui.json</code></a>.</p>
+
+        <div class="code-container">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-bash">uv sync --locked --inexact
+uv run --locked decui studio examples/studio_olympiad_2026/theater.decui.json</code></pre>
+        </div>
+
+        <img src="images/studio-olympiad-2026/01-studio-main.png" alt="Главное окно DECUI Studio" style="max-width:100%; border-radius:8px; border:1px solid var(--border); margin:12px 0;">
+        <p>Куда нажимать в Studio: <b>1.</b> <code>+ Объект</code> (справочник/документ); <b>2.</b> список объектов слева; <b>3.</b> вкладки редактора (<code>Объект</code>, <code>Приложение</code>, <code>Форма</code>, <code>Отчёты</code>, <code>Регистры</code>, <code>Движения</code>, <code>Начальные данные</code>); <b>4.</b> <code>Проверить</code>; <b>5.</b> <code>Запустить</code>; <b>6.</b> <code>Действия</code> (рабочая БД, автотест, сборка <code>.exe</code>).</p>
+
+        <table>
+          <thead>
+            <tr><th>Сессия</th><th>Задача</th><th>Максимум</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><b>Сессия 1</b></td><td>«Календарь мероприятий»</td><td><b>100 б.</b></td></tr>
+            <tr><td><b>Сессия 2</b></td><td>«Организация проб»</td><td><b>100 б.</b></td></tr>
+            <tr><td><b>Сессия 3</b></td><td>«Оплата»</td><td><b>100 б.</b></td></tr>
+            <tr><td><b>Итого</b></td><td>Приложение «Занавес вдохновения»</td><td><b>300 б.</b></td></tr>
+          </tbody>
+        </table>
+
+        <h2>Сессия 1. «Календарь мероприятий» (100 баллов)</h2>
+        <ul>
+          <li><b>+16 б. (Каркас, интерфейс, CRUD, 3 раздела):</b> создайте проект (<code>Ctrl+N</code>), на вкладке <b>Приложение</b> задайте заголовок <code>Занавес вдохновения</code>, <code>app_id = studio-olympiad-2026</code> и импорты (<code>date</code>, <code>time</code>, <code>timedelta</code>, <code>Money</code>, <code>QCalendarWidget</code>). Три раздела (<code>Мероприятия</code>, <code>Постановка спектаклей</code>, <code>Финансы</code>) настраиваются на объектах и в <code>configure_app(app)</code>.</li>
+          <li><b>+1 б. (Помещения):</b> <code>+ Объект</code> → Справочник <code>Room</code> («Помещения», раздел <code>Мероприятия</code>), поля <code>name</code> (обяз., уник.), <code>code</code>, <code>parent → Room</code>, <code>capacity</code>.</li>
+          <li><b>+1 б. (Виды мероприятий):</b> <code>+ Объект</code> → Справочник <code>EventKind</code> («Виды мероприятий»), поля <code>name</code> и <code>code</code> (<code>SHOW</code>, <code>REHEARSAL</code>, <code>AUDITION</code>).</li>
+          <li><b>+9 б. (Мероприятия и признак Премьера):</b> <code>+ Объект</code> → Документ <code>Event</code> («Мероприятия», префикс <code>EVT</code>), поля: <code>name</code>, <code>kind → EventKind</code>, <code>day</code> (Только дата), <code>starts</code>, <code>ends</code> (Только время), <code>room → Room</code>, <code>description</code>, <code>premiere</code> (Да/нет), <code>canceled</code> (Да/нет), <code>rehearsal_for → Event</code>.</li>
+          <li><b>+38 б. (Бронирование +10, Отмена +13, Автоподбор репетиции +15):</b> на вкладке <b>Объект</b> у <code>Event</code> в <b>Логика объекта</b> добавьте <code>before_save</code> (контроль <code>09:00–23:00</code> и пересечений среди <code>not canceled</code>), а в <b>Логика формы</b> — кнопку <b>«Предложить генеральную репетицию»</b> (поиск ближайшей свободной даты перед премьерой в Большом зале) и скрытие <code>premiere</code> для не-спектаклей.</li>
+          <li><b>+31 б. (Календарь +25, Переход в карточку +6):</b> на вкладке <b>Приложение → Код перед объектами</b> добавьте <code>show_calendar(parent, db)</code> с подсветкой занятых дат и открытием карточки по клику, а в <code>configure_app(app)</code> — пункт «Календарь мероприятий».</li>
+          <li><b>+4 б. (Тестовые данные):</b> на вкладке <b>Начальные данные → + Запись</b> введите помещения, виды и 4+ мероприятий в пределах одного месяца, включая премьеру.</li>
+        </ul>
+
+        <img src="images/studio-olympiad-2026/02-studio-event-fields.png" alt="Поля документа Event" style="max-width:100%; border-radius:8px; border:1px solid var(--border); margin:12px 0;">
+        <img src="images/studio-olympiad-2026/03-studio-event-logic.png" alt="Логика объекта Event" style="max-width:100%; border-radius:8px; border:1px solid var(--border); margin:12px 0;">
+        <img src="images/studio-olympiad-2026/06-studio-app-logic.png" alt="Вкладка Приложение и общий код" style="max-width:100%; border-radius:8px; border:1px solid var(--border); margin:12px 0;">
+        <img src="images/studio-olympiad-2026/10-app-calendar.png" alt="Календарь мероприятий в приложении" style="max-width:100%; border-radius:8px; border:1px solid var(--border); margin:12px 0;">
+
+        <h2>Сессия 2. «Организация проб» (100 баллов)</h2>
+        <ul>
+          <li><b>+5 б.</b> Продолжение 1-й сессии с сохранением данных в БД.</li>
+          <li><b>+12 б. (Спектакли +2, Роли +2, Подчинённость +2, Просмотр из карточки +4, Актёры +2):</b> создайте <code>Production</code> («Спектакли»: <code>name</code>, <code>description</code>), <code>StageRole</code> («Роли»: <code>name</code>, <code>production → Production</code> со <b>Связанным списком</b> «Роли спектакля», <code>description</code>, <code>requirements</code>) и <code>Actor</code> («Актёры»: <code>name</code>, <code>employment</code> — <code>STAFF</code>/<code>EXTERNAL</code>).</li>
+          <li><b>+12 б. (Связь в Event +2, Заявки на пробы Audition +10):</b> добавьте в <code>Event</code> поле <code>production → Production</code>. Создайте документ <code>Audition</code> (префикс <code>AUD</code>, раздел <code>Постановка спектаклей</code>): <code>event → Event</code> (в <code>on_open</code> и <code>before_save</code> фильтр только вида <code>Пробы</code>), <code>production → Production</code>, <code>role → StageRole</code> (<b>Зависимый отбор</b> <code>production=production</code>), <code>actor → Actor</code>, <code>status</code> (<code>NO_SHOW</code>, <code>APPROVED</code>, <code>REJECTED</code>), <code>comment</code>.</li>
+          <li><b>+31 б. (Отчёт +20, Фильтр +7, Из карточки спектакля +4):</b> в блоке общего кода опишите <code>ApprovedCasting</code> с <code>RefParam("Спектакль", Production, from_record=True)</code>.</li>
+          <li><b>+35 б. (Состав актёров в Event +15, Автозаполнение +10, Выбор из нескольких +10):</b> в <code>Event</code> нажмите <b>+ Таблица</b> → <code>Cast</code> (<code>role</code>, <code>actor</code>). В <code>on_field_changed</code> заполняйте роли спектакля: если утверждён 1 актёр — он подставляется сразу; если несколько — ячейка пуста, а выпадающий список ограничен утверждёнными актёрами.</li>
+          <li><b>+3 б. (Тестовые данные):</b> в <b>Начальных данных</b> утвердите актёров на «Колобка» (2 на Колобка, по 1 на остальные роли) и заведите 2 показа.</li>
+        </ul>
+
+        <img src="images/studio-olympiad-2026/09-app-premiere-form.png" alt="Карточка премьеры с составом и кнопками" style="max-width:100%; border-radius:8px; border:1px solid var(--border); margin:12px 0;">
+
+        <h2>Сессия 3. «Оплата» (100 баллов)</h2>
+        <ul>
+          <li><b>+5 б.</b> Продолжение 1-й и 2-й сессий с сохранением данных.</li>
+          <li><b>+5 б. (Локации +1, Места в залах +4):</b> справочник <code>Zone</code> (Партер, Амфитеатр, Балкон), табличная часть <code>Zones</code> (<code>zone</code>, <code>seats</code>) в <code>Room</code> (Большой зал: 120 / 90 / 90, Малый: 50) и поле <code>venue → Room</code> в <code>Production</code>.</li>
+          <li><b>+16 б. (Категории затрат +1, Установка затрат на дату +15):</b> справочник <code>CostCategory</code>, регистр сведений <code>CostHistory</code> (вкладка <b>Регистры</b>: измерения <code>production</code>, <code>category</code>, ресурс <code>amount</code>) и документ <code>CostRevision</code> с правилом на вкладке <b>Движения</b> (период = <code>date</code>).</li>
+          <li><b>+22 б. (Отчёт Затраты на спектакль +15, Фильтр +7):</b> на вкладке <b>Отчёты</b> создайте <code>CostsAtDate</code> по <code>CostHistory</code> с колонками <code>production, category, amount</code>, отбором по <code>production</code>, <b>Датой отчёта</b>, <b>Открывать из карточки</b> и в <b>Расширенные…</b> → <b>Только актуальные значения (срез последних)</b>.</li>
+          <li><b>+48 б. (Расчёт цен +15, Прайс-лист +15, Фильтр +6, Из спектакля +6, Из мероприятия +6):</b> документ <code>PricePlan</code> (расчёт в <code>before_save</code> с округлением и записью в регистр сведений <code>PriceHistory</code>), отчёт <code>PricesAtDate</code> и кнопка <b>«Цены на дату мероприятия»</b> в <code>Event</code>.</li>
+          <li><b>+4 б. (Тестовые данные и проверка):</b> затраты по «Колобку» (150 000 + 200 000 + 100 000 + 50 000 = 500 000 ₽) и прибыль 50 000 ₽ дают цены <b>2 200 ₽</b> (Партер), <b>1 833 ₽</b> (Амфитеатр), <b>1 466 ₽</b> (Балкон).</li>
+        </ul>
+
+        <img src="images/studio-olympiad-2026/04-studio-movements.png" alt="Настройка движений CostRevision" style="max-width:100%; border-radius:8px; border:1px solid var(--border); margin:12px 0;">
+        <img src="images/studio-olympiad-2026/05-studio-reports.png" alt="Настройка отчёта PricesAtDate" style="max-width:100%; border-radius:8px; border:1px solid var(--border); margin:12px 0;">
+        <img src="images/studio-olympiad-2026/07-studio-seeds.png" alt="Вкладка Начальные данные" style="max-width:100%; border-radius:8px; border:1px solid var(--border); margin:12px 0;">
+        <img src="images/studio-olympiad-2026/08-app-prices-report.png" alt="Отчёт Цены на спектакль" style="max-width:100%; border-radius:8px; border:1px solid var(--border); margin:12px 0;">
+
+        <div class="callout tip">
+          <div class="callout-title">📦 Сборка .exe и сдача жюри</div>
+          Нажмите <b>Проверить</b> → <b>Действия → Запустить автотест проекта</b> (<code>Ctrl+Shift+F10</code>). Для формирования архива на проверку используйте <b>Действия → Собрать</b> (<code>.exe</code>), <b>Действия → Экспорт полного проекта…</b> (исходники) и <b>Действия → Экспорт описания (README.md)</b> (основа для пояснительной записки).
+        </div>
+
+        <div class="step-footer">
+          <button class="btn btn-secondary" onclick="goToStep(11)">⬅ Назад к гайду по Studio</button>
           <button class="btn btn-success" onclick="markCompletedAndFinish()">🎉 Обучение завершено!</button>
         </div>
       </section>
@@ -3110,7 +3199,7 @@ uv run --locked decui studio [папка_проекта | app.py | project.decui
   <!-- Scripts -->
   <script>
     let currentStep = 1;
-    const totalSteps = 12;
+    const totalSteps = 13;
     function loadSetting(key) {
       try { return localStorage.getItem(key); } catch { return null; }
     }
