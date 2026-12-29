@@ -99,6 +99,7 @@ from decui.studio_project import (
     RESERVED_FIELDS,
     RESOURCE_TYPES,
     StudioCalculation,
+    StudioDiagnostic,
     StudioEntity,
     StudioField,
     StudioMovement,
@@ -463,6 +464,7 @@ class StudioWindow(QMainWindow):
         self._source_edit_mode = False
         self._source_dirty = False
         self._mapped_diagnostics: list[MappedDiagnostic] = []
+        self._project_diagnostics: list[StudioDiagnostic] = []
         self._undo_stack: list[str] = []
         self._redo_stack: list[str] = []
         self._themed_icons: list[tuple[QAbstractButton, str, str]] = []
@@ -1069,7 +1071,7 @@ class StudioWindow(QMainWindow):
         editor.addWidget(self.code, 2)
 
         # Tab 1: Application settings (grouped into clear cards)
-        settings_scroll = QScrollArea()
+        settings_scroll = _ObjectPage()
         settings_scroll.setWidgetResizable(True)
         settings = QWidget()
         settings_scroll.setWidget(settings)
@@ -1553,6 +1555,13 @@ class StudioWindow(QMainWindow):
         else:
             self._main_vertical_splitter.setSizes([580, 145])
 
+    def _ensure_bottom_console_visible(self) -> None:
+        if self.bottom_tabs.isHidden():
+            self.bottom_tabs.setVisible(True)
+            self._toggle_bottom_btn.setText("Свернуть панель")
+            self._main_vertical_splitter.setSizes([580, 145])
+        self.bottom_tabs.setCurrentWidget(self.console)
+
     def _jump_project_section(self, key: str) -> None:
         mapping = {
             "app": 1,
@@ -1892,25 +1901,46 @@ class StudioWindow(QMainWindow):
         return self.code
 
     def _quick_navigate_dialog(self) -> None:
-        """Jump quickly to any entity, report, register, or editor tab (PyCharm Ctrl+N)."""
+        """Jump quickly to any entity, field, report, register, seed, or editor tab (PyCharm Ctrl+N)."""
         self._store()
-        entries: list[tuple[str, tuple[str, int]]] = []
+        entries: list[tuple[str, tuple[str, ...]]] = []
         for idx, ent in enumerate(self.project.entities):
-            entries.append((f"[Объект · {ent.kind}] {ent.label} ({ent.name})", ("entity", idx)))
+            entries.append((f"[Объект · {ent.kind}] {ent.label} ({ent.name})", ("entity", str(idx))))
         for idx, rep in enumerate(self.project.reports):
-            entries.append((f"[Отчёт] {rep.title} ({rep.name})", ("report", idx)))
+            entries.append((f"[Отчёт] {rep.title} ({rep.name})", ("report", str(idx))))
         for idx, reg in enumerate(self.project.registers):
-            entries.append((f"[Регистр · {reg.kind}] {reg.name}", ("register", idx)))
+            entries.append((f"[Регистр · {reg.kind}] {reg.name}", ("register", str(idx))))
+        for idx, seed in enumerate(self.project.initial_data):
+            entries.append((f"[Данные] {seed.entity} · {seed.key}", ("seed", str(idx))))
         for i in range(self.tabs.count()):
-            entries.append((f"[Вкладка] {self.tabs.tabText(i)}", ("tab", i)))
-        picked = self._open_searchable_picker("Перейти к элементу проекта (Ctrl+N)", "Введите имя объекта, отчёта или вкладки…", entries)
-        if not isinstance(picked, tuple) or len(picked) != 2:
+            entries.append((f"[Вкладка] {self.tabs.tabText(i)}", ("tab", str(i))))
+        for e_idx, ent in enumerate(self.project.entities):
+            for f_idx, fld in enumerate(ent.fields):
+                entries.append((f"[Поле · {ent.label}] {fld.label} ({ent.name}.{fld.name})", ("field", str(e_idx), str(f_idx))))
+        picked = self._open_searchable_picker(
+            "Перейти к элементу проекта (Ctrl+N)",
+            "Введите имя объекта, поля, отчёта, регистра или вкладки…",
+            entries,
+        )
+        if not isinstance(picked, tuple) or len(picked) < 2:
             return
-        kind, idx = picked
+        kind = picked[0]
+        idx = int(picked[1])
         if kind == "entity":
             self.entity_filter.clear()
             self.entities.setCurrentRow(idx)
             self.tabs.setCurrentIndex(0)
+        elif kind == "field" and len(picked) == 3:
+            f_idx = int(picked[2])
+            self.entity_filter.clear()
+            self.entities.setCurrentRow(idx)
+            self.tabs.setCurrentIndex(0)
+            self.table_part.setCurrentIndex(0)
+            if 0 <= f_idx < self.fields.rowCount():
+                self.fields.selectRow(f_idx)
+                item = self.fields.item(f_idx, 0)
+                if item is not None:
+                    self.fields.scrollToItem(item)
         elif kind == "report":
             for i in range(self.tabs.count()):
                 if self.tabs.tabText(i) == "Отчёты":
@@ -1923,6 +1953,12 @@ class StudioWindow(QMainWindow):
                     self.tabs.setCurrentIndex(i)
                     break
             self.register_list.setCurrentRow(idx)
+        elif kind == "seed":
+            for i in range(self.tabs.count()):
+                if self.tabs.tabText(i) == "Начальные данные":
+                    self.tabs.setCurrentIndex(i)
+                    break
+            self.seed_list.setCurrentRow(idx)
         elif kind == "tab":
             self.tabs.setCurrentIndex(idx)
 
@@ -2434,6 +2470,8 @@ class StudioWindow(QMainWindow):
         self._load_project()
         self.tabs.setCurrentIndex(0 if self.project.entities else 1)
         self.console.clear()
+        if warnings:
+            self._ensure_bottom_console_visible()
         self.console.appendPlainText(
             f"Импортировано из {path.name}: объектов — {len(project.entities)}, "
             f"регистров — {len(project.registers)}, отчётов — {len(project.reports)}."
@@ -2469,6 +2507,7 @@ class StudioWindow(QMainWindow):
             if clear_history:
                 self._undo_stack.clear()
                 self._redo_stack.clear()
+                self._mapped_diagnostics.clear()
             self._source_edit_mode = False
             self._source_dirty = False
             if hasattr(self, "source_edit_check"):
@@ -2491,6 +2530,7 @@ class StudioWindow(QMainWindow):
         self._sync_editor_completions()
         self._refresh_undo_actions()
         self._update_window_title()
+        self._refresh_problems_list()
         self._lsp_bridge.schedule_sync()
 
     def _refresh_entity_list(self, *, select_index: int | None = None) -> None:
@@ -5623,6 +5663,7 @@ class StudioWindow(QMainWindow):
                     self._set_error_location(exc)
         elif widget is self.overview:
             self.overview.refresh(self.project)
+        self._refresh_problems_list()
 
     def _on_form_designer_changed(self) -> None:
         self._mark_dirty()
@@ -5673,18 +5714,31 @@ class StudioWindow(QMainWindow):
             self._to_editor_diag(d) for d in self._mapped_diagnostics if d.location == "Код проекта"
         ])
 
-    def _on_lsp_diagnostics(self, diags: list[MappedDiagnostic]) -> None:
-        self._mapped_diagnostics = diags
-        self._apply_diagnostics_to_current()
+    def _refresh_problems_list(self) -> None:
+        if self._loading or not hasattr(self, "problems_list"):
+            return
+        self._project_diagnostics = self.project.diagnostics()
         self.problems_list.clear()
-        for d in diags:
+        for d in self._mapped_diagnostics:
             sev = {1: "Ошибка", 2: "Предупреждение", 3: "Инфо", 4: "Подсказка"}.get(d.severity, "Замечание")
             where = f"{d.entity_name} · {d.location}" if d.entity_name else d.location
             first_line = d.message.splitlines()[0] if d.message else ""
             item = QListWidgetItem(f"[{sev}] {where}:{d.line + 1} — {first_line}")
             item.setData(Qt.ItemDataRole.UserRole, d)
             self.problems_list.addItem(item)
-        self.bottom_tabs.setTabText(1, f"Проблемы ({len(diags)})")
+        for pd in self._project_diagnostics:
+            sev = "Ошибка" if pd.severity == "error" else "Совет"
+            where = f"{pd.entity_name} · {pd.tab}" if pd.entity_name else (pd.tab or "Проект")
+            item = QListWidgetItem(f"[Проект · {sev}] {where} — {pd.message}")
+            item.setData(Qt.ItemDataRole.UserRole, pd)
+            self.problems_list.addItem(item)
+        total = len(self._mapped_diagnostics) + len(self._project_diagnostics)
+        self.bottom_tabs.setTabText(1, f"Проблемы ({total})")
+
+    def _on_lsp_diagnostics(self, diags: list[MappedDiagnostic]) -> None:
+        self._mapped_diagnostics = diags
+        self._apply_diagnostics_to_current()
+        self._refresh_problems_list()
 
     def _on_lsp_symbols(self, symbols: list[LspSymbol]) -> None:
         self.symbols_tree.clear()
@@ -5724,9 +5778,15 @@ class StudioWindow(QMainWindow):
         elif location == "Код перед объектами":
             self.tabs.setCurrentIndex(1)
             editor = self.imports
+            page = self.tabs.currentWidget()
+            if isinstance(page, QScrollArea):
+                page.ensureWidgetVisible(editor)
         elif location == "Код после объектов":
             self.tabs.setCurrentIndex(1)
             editor = self.logic
+            page = self.tabs.currentWidget()
+            if isinstance(page, QScrollArea):
+                page.ensureWidgetVisible(editor)
         else:
             self.tabs.setCurrentWidget(self.source)
             if not self._source_edit_mode:
@@ -5742,6 +5802,8 @@ class StudioWindow(QMainWindow):
         diag = item.data(Qt.ItemDataRole.UserRole)
         if isinstance(diag, MappedDiagnostic):
             self._jump_to_mapped_location(diag.location, diag.entity_name, diag.line, diag.col)
+        elif isinstance(diag, StudioDiagnostic):
+            self._jump_to_diagnostic(diag.entity_name, diag.tab)
 
     def _jump_to_symbol_item(self, item: QTreeWidgetItem, _col: int) -> None:
         coords = item.data(0, Qt.ItemDataRole.UserRole)
@@ -6271,6 +6333,9 @@ class StudioWindow(QMainWindow):
         self._output_decoder.reset()
         self._output_line_tail = ""
         self.console.clear()
+        self._refresh_problems_list()
+        if operation in {"build", "check", "migration", "test"}:
+            self._ensure_bottom_console_visible()
         self.statusBar().showMessage({
             "build": "Сборка приложения", "check": "Проверка проекта", "preview": "Предпросмотр приложения",
             "persistent": "Работа с постоянной базой", "test": "Автотест проекта",
@@ -6423,6 +6488,9 @@ class StudioWindow(QMainWindow):
         elif location.filename in ("Код перед объектами", "Код после объектов"):
             self.tabs.setCurrentIndex(1)
             editor = self.imports if location.filename == "Код перед объектами" else self.logic
+            page = self.tabs.currentWidget()
+            if isinstance(page, QScrollArea):
+                page.ensureWidgetVisible(editor)
         else:
             self.tabs.setCurrentWidget(self.source)
             if not (self._source_edit_mode and self._source_dirty):
@@ -6442,6 +6510,7 @@ class StudioWindow(QMainWindow):
     def _error(self, exc: Exception) -> None:
         if isinstance(exc, StudioSyntaxError):
             self._set_error_location(exc)
+        self._ensure_bottom_console_visible()
         self.console.appendPlainText(str(exc))
         self.statusBar().showMessage("Проверьте сообщение в журнале.")
 

@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QDate, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -1178,6 +1178,7 @@ class ProjectDiagramWidget(QWidget):
         self._boxes: list[tuple[QRectF, str, str, str, str, str, list[str]]] = []
         self._edges: list[tuple[str, str, str, QColor, Qt.PenStyle]] = []
         self._card_rects: dict[str, QRectF] = {}
+        self._hovered_key: str | None = None
         self.setMouseTracking(True)
         self.setMinimumSize(780, 460)
 
@@ -1190,6 +1191,7 @@ class ProjectDiagramWidget(QWidget):
         self._boxes.clear()
         self._edges.clear()
         self._card_rects.clear()
+        self._hovered_key = None
 
         catalogs = [e for e in project.entities if e.kind == "Справочник"]
         docs = [e for e in project.entities if e.kind == "Документ"]
@@ -1247,18 +1249,37 @@ class ProjectDiagramWidget(QWidget):
                 self._edges.append((rep.entity, rep.name, "", QColor("#2ea043"), Qt.PenStyle.DotLine))
         self.update()
 
+    def _card_at(self, pos: QPointF) -> tuple[QRectF, str, str, str, str, str, list[str]] | None:
+        for box in self._boxes:
+            if box[0].contains(pos):
+                return box
+        return None
+
     def mouseMoveEvent(self, event) -> None:
-        pos = event.position()
-        hovered = any(rect.contains(pos) for rect, *_rest in self._boxes)
-        self.setCursor(Qt.CursorShape.PointingHandCursor if hovered else Qt.CursorShape.ArrowCursor)
+        hit = self._card_at(event.position())
+        new_key = hit[1] if hit is not None else None
+        if new_key != self._hovered_key:
+            self._hovered_key = new_key
+            if hit is not None:
+                self.setToolTip(f"{hit[2]} ({hit[3]} · {hit[1]})\nНажмите, чтобы перейти")
+            else:
+                self.setToolTip("")
+            self.update()
+        self.setCursor(Qt.CursorShape.PointingHandCursor if hit is not None else Qt.CursorShape.ArrowCursor)
         super().mouseMoveEvent(event)
 
+    def leaveEvent(self, event) -> None:
+        if self._hovered_key is not None:
+            self._hovered_key = None
+            self.setToolTip("")
+            self.update()
+        super().leaveEvent(event)
+
     def mousePressEvent(self, event) -> None:
-        pos = event.position()
-        for rect, key, _title, _sub, _color, tab_name, _lines in self._boxes:
-            if rect.contains(pos):
-                self._on_navigate(key, tab_name)
-                return
+        hit = self._card_at(event.position())
+        if hit is not None:
+            self._on_navigate(hit[1], hit[5])
+            return
         super().mousePressEvent(event)
 
     def paintEvent(self, _event) -> None:
@@ -1266,6 +1287,7 @@ class ProjectDiagramWidget(QWidget):
         canvas_bg = QColor("#1e1f22") if is_dark else QColor("#f8fafd")
         card_bg = QColor("#25272b") if is_dark else QColor("#ffffff")
         card_border = QColor("#393b40") if is_dark else QColor("#cbd6e6")
+        highlight_border = QColor("#548af7") if is_dark else QColor("#2b6cb0")
         body_text = QColor("#dfe1e5") if is_dark else QColor("#243c5d")
         muted_text = QColor("#9da0a8") if is_dark else QColor("#65748a")
 
@@ -1295,30 +1317,71 @@ class ProjectDiagramWidget(QWidget):
             painter.end()
             return
 
+        hovered = self._hovered_key
+        connected_keys: set[str] = set()
+        if hovered is not None:
+            connected_keys.add(hovered)
+            for src_key, dst_key, *_rest in self._edges:
+                if src_key == hovered or dst_key == hovered:
+                    connected_keys.add(src_key)
+                    connected_keys.add(dst_key)
+
+        # Count parallel edges per unordered pair so curves and labels don't overlap
+        pair_totals: dict[tuple[str, str], int] = {}
+        for src_key, dst_key, *_rest in self._edges:
+            pair = (src_key, dst_key) if src_key <= dst_key else (dst_key, src_key)
+            pair_totals[pair] = pair_totals.get(pair, 0) + 1
+        pair_seen: dict[tuple[str, str], int] = {}
+
         # Draw connections first
         for src_key, dst_key, label, color, style in self._edges:
             src_r = self._card_rects.get(src_key)
             dst_r = self._card_rects.get(dst_key)
-            if src_r is None or dst_r is None or src_key == dst_key:
+            if src_r is None or dst_r is None:
                 continue
-            if src_r.center().x() <= dst_r.center().x():
-                p1 = QPointF(src_r.right(), src_r.center().y())
-                p2 = QPointF(dst_r.left(), dst_r.center().y())
-            else:
-                p1 = QPointF(src_r.left(), src_r.center().y())
-                p2 = QPointF(dst_r.right(), dst_r.center().y())
-            pen = QPen(color, 1.7, style)
+            pair = (src_key, dst_key) if src_key <= dst_key else (dst_key, src_key)
+            idx_in_pair = pair_seen.get(pair, 0)
+            pair_seen[pair] = idx_in_pair + 1
+            total_in_pair = pair_totals[pair]
+            offset_step = (idx_in_pair - (total_in_pair - 1) / 2.0) * 22.0
+
+            is_active = hovered is None or src_key == hovered or dst_key == hovered
+            painter.save()
+            painter.setOpacity(1.0 if is_active else 0.18)
+            width = 2.4 if (hovered is not None and is_active) else 1.7
+            pen = QPen(color, width, style)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            path = QPainterPath(p1)
-            dx = (p2.x() - p1.x()) * 0.45
-            c2 = QPointF(p2.x() - dx, p2.y())
-            path.cubicTo(p1.x() + dx, p1.y(), c2.x(), c2.y(), p2.x(), p2.y())
-            painter.drawPath(path)
+
+            if src_key == dst_key:
+                # Self-referencing loop arc on the right side of the card
+                loop_y = src_r.top() + 56 + idx_in_pair * 14
+                loop_out = 28 + idx_in_pair * 12
+                p1 = QPointF(src_r.right(), loop_y)
+                p2 = QPointF(src_r.right(), loop_y + 24)
+                c1 = QPointF(src_r.right() + loop_out, loop_y - 10)
+                c2 = QPointF(src_r.right() + loop_out, loop_y + 34)
+                path = QPainterPath(p1)
+                path.cubicTo(c1, c2, p2)
+                painter.drawPath(path)
+                angle = math.atan2(p2.y() - c2.y(), p2.x() - c2.x())
+            else:
+                if src_r.center().x() <= dst_r.center().x():
+                    p1 = QPointF(src_r.right(), src_r.center().y() + offset_step * 0.45)
+                    p2 = QPointF(dst_r.left(), dst_r.center().y() + offset_step * 0.45)
+                else:
+                    p1 = QPointF(src_r.left(), src_r.center().y() + offset_step * 0.45)
+                    p2 = QPointF(dst_r.right(), dst_r.center().y() + offset_step * 0.45)
+                dx = (p2.x() - p1.x()) * 0.45
+                c1 = QPointF(p1.x() + dx, p1.y() + offset_step)
+                c2 = QPointF(p2.x() - dx, p2.y() + offset_step)
+                path = QPainterPath(p1)
+                path.cubicTo(c1, c2, p2)
+                painter.drawPath(path)
+                angle = math.atan2(p2.y() - c2.y(), p2.x() - c2.x())
 
             # Directional arrowhead at p2
-            angle = math.atan2(p2.y() - c2.y(), p2.x() - c2.x())
-            arrow_len = 7.0
+            arrow_len = 7.5 if (hovered is not None and is_active) else 7.0
             a1 = QPointF(p2.x() - arrow_len * math.cos(angle - math.pi / 6), p2.y() - arrow_len * math.sin(angle - math.pi / 6))
             a2 = QPointF(p2.x() - arrow_len * math.cos(angle + math.pi / 6), p2.y() - arrow_len * math.sin(angle + math.pi / 6))
             painter.setBrush(color)
@@ -1330,6 +1393,7 @@ class ProjectDiagramWidget(QWidget):
                 painter.setPen(color)
                 painter.setFont(QFont("", 8))
                 painter.drawText(int(mid.x() - 40), int(mid.y() - 14), 80, 16, Qt.AlignmentFlag.AlignCenter, label)
+            painter.restore()
 
         # Draw cards
         title_font = QFont("", 10, QFont.Weight.Bold)
@@ -1337,7 +1401,12 @@ class ProjectDiagramWidget(QWidget):
         body_font = QFont("", 9)
         fm = QFontMetrics(body_font)
         for rect, key, title, subtitle, color, _tab_name, lines in self._boxes:
-            painter.setPen(QPen(card_border, 1.2))
+            is_connected = hovered is None or key in connected_keys
+            is_hovered = key == hovered
+            painter.save()
+            painter.setOpacity(1.0 if is_connected else 0.38)
+            border_pen = QPen(highlight_border, 2.2) if is_hovered else QPen(card_border, 1.2)
+            painter.setPen(border_pen)
             painter.setBrush(card_bg)
             painter.drawRoundedRect(rect, 8, 8)
             hdr = QRectF(rect.x(), rect.y(), rect.width(), 42)
@@ -1355,6 +1424,7 @@ class ProjectDiagramWidget(QWidget):
             for idx, line in enumerate(lines):
                 elided = fm.elidedText(line, Qt.TextElideMode.ElideRight, int(rect.width() - 20))
                 painter.drawText(int(rect.x() + 10), int(rect.y() + 58 + idx * 18), elided)
+            painter.restore()
         painter.end()
 
 
@@ -2351,11 +2421,17 @@ class ProjectOverviewWidget(QWidget):
         left = QWidget()
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
-        left_label = QLabel("Структура и связи проекта")
+        left_label = QLabel("Структура и связи проекта (двойной щелчок для перехода)")
         left_label.setWordWrap(True)
         left_layout.addWidget(left_label)
+        self.structure_filter = QLineEdit()
+        self.structure_filter.setPlaceholderText("Фильтр по объектам, регистрам, отчётам…")
+        self.structure_filter.setClearButtonEnabled(True)
+        self.structure_filter.textChanged.connect(self._apply_structure_filter)
+        left_layout.addWidget(self.structure_filter)
         self.structure = QTreeWidget()
         self.structure.setHeaderHidden(True)
+        self.structure.itemDoubleClicked.connect(self._jump_structure)
         left_layout.addWidget(self.structure, 1)
         splitter.addWidget(left)
 
@@ -2397,7 +2473,37 @@ class ProjectOverviewWidget(QWidget):
         path, _ = QFileDialog.getSaveFileName(self, "Сохранить схему проекта", "schema.png", "PNG (*.png)")
         if path:
             target = path if path.lower().endswith(".png") else path + ".png"
-            self.diagram.grab().save(target, "PNG")
+            size = self.diagram.size().expandedTo(self.diagram.minimumSize())
+            pixmap = QPixmap(size)
+            self.diagram.resize(size)
+            self.diagram.render(pixmap)
+            pixmap.save(target, "PNG")
+
+    def _apply_structure_filter(self, needle: str = "") -> None:
+        query = needle.strip().casefold()
+
+        def filter_node(item: QTreeWidgetItem) -> bool:
+            matched_self = not query or query in item.text(0).casefold()
+            matched_child = False
+            for idx in range(item.childCount()):
+                child = item.child(idx)
+                if child is not None and filter_node(child):
+                    matched_child = True
+            visible = matched_self or matched_child
+            item.setHidden(not visible)
+            if visible and query:
+                item.setExpanded(True)
+            return visible
+
+        for i in range(self.structure.topLevelItemCount()):
+            root = self.structure.topLevelItem(i)
+            if root is not None:
+                filter_node(root)
+
+    def _jump_structure(self, item: QTreeWidgetItem, _col: int) -> None:
+        payload = item.data(0, Qt.ItemDataRole.UserRole)
+        if isinstance(payload, tuple) and len(payload) == 2:
+            self._on_navigate(str(payload[0]), str(payload[1]))
 
     def refresh(self, project: StudioProject) -> None:
         self.diagram.refresh(project)
@@ -2425,6 +2531,7 @@ class ProjectOverviewWidget(QWidget):
         for entity in project.entities:
             parent = section_node(entity.section)
             node = QTreeWidgetItem(parent, [f"[{entity.kind}] {entity.label} ({entity.name})"])
+            node.setData(0, Qt.ItemDataRole.UserRole, (entity.name, "Объект"))
             for f in entity.fields:
                 if f.kind == "Ref":
                     extras = []
@@ -2437,22 +2544,33 @@ class ProjectOverviewWidget(QWidget):
                     if f.related_list:
                         extras.append(f"связанный список: {f.related_list}")
                     suffix = f" [{', '.join(extras)}]" if extras else ""
-                    QTreeWidgetItem(node, [f"→ {f.target} ({f.label}){suffix}"])
+                    child = QTreeWidgetItem(node, [f"→ {f.target} ({f.label}){suffix}"])
+                    child.setData(0, Qt.ItemDataRole.UserRole, (f.target, "Объект"))
             for mv in entity.movements:
                 direction = "Приход" if mv.income else "Расход"
-                QTreeWidgetItem(node, [f"⇒ Регистр {mv.register} ({direction})"])
+                child = QTreeWidgetItem(node, [f"⇒ Регистр {mv.register} ({direction})"])
+                child.setData(0, Qt.ItemDataRole.UserRole, (entity.name, "Движения"))
             for calc in entity.calculations:
                 if calc.kind == "parent_rollup":
                     target = f"{calc.parent_ref}.{calc.target}"
                     operation = PARENT_ROLLUP_OPERATIONS.get(calc.operator, calc.operator)
-                    QTreeWidgetItem(node, [f"ƒ {target} ({operation})"])
+                    child = QTreeWidgetItem(node, [f"ƒ {target} ({operation})"])
                 else:
-                    QTreeWidgetItem(node, [f"ƒ {calc.target} ({calc.kind})"])
+                    child = QTreeWidgetItem(node, [f"ƒ {calc.target} ({calc.kind})"])
+                child.setData(0, Qt.ItemDataRole.UserRole, (entity.name, "Объект"))
         for rep in project.reports:
             parent = section_node(rep.section or "Отчёты")
             from_rec = " [из карточки]" if rep.ref_filter_from_record else ""
-            QTreeWidgetItem(parent, [f"[Отчёт] {rep.title} ← {rep.entity}{from_rec}"])
+            rep_node = QTreeWidgetItem(parent, [f"[Отчёт] {rep.title} ← {rep.entity}{from_rec}"])
+            rep_node.setData(0, Qt.ItemDataRole.UserRole, (rep.name, "Отчёты"))
+        if project.registers:
+            reg_root = QTreeWidgetItem(self.structure, ["Регистры"])
+            for reg in project.registers:
+                reg_node = QTreeWidgetItem(reg_root, [f"[{reg.kind}] {reg.name} ({len(reg.members)} рекв.)"])
+                reg_node.setData(0, Qt.ItemDataRole.UserRole, (reg.name, "Регистры"))
         self.structure.expandAll()
+        if self.structure_filter.text().strip():
+            self._apply_structure_filter(self.structure_filter.text())
 
         self.diag_list.clear()
         self._diagnostics = project.diagnostics()
