@@ -16,7 +16,7 @@ from .reports import ReportParam
 
 if TYPE_CHECKING:
     from .registry import Registry
-    from .studio_project import StudioField, StudioProject, StudioRegisterMember, StudioReport
+    from decui_studio.project import StudioField, StudioProject, StudioRegisterMember, StudioReport
 
 type Metadata = dict[str, Any]
 
@@ -102,7 +102,7 @@ def _studio_field(item: StudioField) -> Metadata:
 
 
 def _studio_member(item: StudioRegisterMember) -> Metadata:
-    from .studio_project import DIMENSION_TYPES, INFORMATION_RESOURCE_TYPES
+    from decui_studio.project import DIMENSION_TYPES, INFORMATION_RESOURCE_TYPES
 
     kind = DIMENSION_TYPES.get(item.value_type, INFORMATION_RESOURCE_TYPES.get(item.value_type, item.value_type))
     name = (kind or "Ref").removeprefix("datetime.").removesuffix("Value")
@@ -110,7 +110,7 @@ def _studio_member(item: StudioRegisterMember) -> Metadata:
 
 
 def _studio_report(item: StudioReport, project: StudioProject) -> Metadata:
-    from .studio_project import entity_report_fields, register_report_columns
+    from decui_studio.project import entity_report_fields, register_report_columns
 
     fields: dict[str, StudioField | StudioRegisterMember] = {}
     if item.source_kind == "register":
@@ -143,7 +143,7 @@ def _studio_report(item: StudioReport, project: StudioProject) -> Metadata:
 
 def studio_metadata(project: StudioProject) -> Metadata:
     """Read only Studio declarations, without importing generated Python."""
-    from .studio_project import ENTITY_TYPES, REGISTER_TYPES, entity_report_fields
+    from decui_studio.project import ENTITY_TYPES, REGISTER_TYPES, entity_report_fields
 
     roles = set(project.all_roles())
     if project.local_accounts:

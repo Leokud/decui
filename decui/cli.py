@@ -281,7 +281,7 @@ def _description(path: Path, json_mode: bool) -> str:
         if projects:
             path = projects[0]
     if path.name.endswith(".json"):
-        from .studio_project import StudioProject
+        from decui_studio.project import StudioProject
 
         project = StudioProject.read(path)
         return Inspection(project=studio_metadata(project)).to_json() if json_mode else project.describe()
@@ -380,7 +380,7 @@ def studio_main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--version", action="version", version=f"decui {VERSION}")
     args = parser.parse_args(argv)
-    from decui.studio import run_studio
+    from decui_studio.app import run_studio
 
     return run_studio(args.file)
 
@@ -439,7 +439,7 @@ def main() -> None:
         args = parser.parse_args(argv)
 
     if args.command == "studio":
-        from decui.studio import run_studio
+        from decui_studio.app import run_studio
 
         sys.exit(run_studio(args.file))
     elif args.command == "new":

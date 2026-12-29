@@ -44,7 +44,7 @@ from PySide6.QtWidgets import (
 )
 
 if TYPE_CHECKING:
-    from decui.studio_lsp import LspCompletionItem, StudioLspBridge
+    from decui_studio.lsp import LspCompletionItem, StudioLspBridge
 
 _BUILTINS = frozenset(dir(builtins)) | {"self", "cls"}
 _TOKENS = re.compile(

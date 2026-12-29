@@ -60,7 +60,7 @@ decui-studio = "decui.cli:studio_main"
 include-package-data = false
 
 [tool.setuptools.packages.find]
-include = ["decui", "decui.*"]
+include = ["decui", "decui.*", "decui_studio", "decui_studio.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
@@ -70,4 +70,7 @@ decui = [
     "docs/index.html",
     "docs/*.md",
     "ui/*.svg",
+]
+decui_studio = [
+    "studio_icon.svg",
 ]
