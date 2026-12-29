@@ -144,6 +144,8 @@ from decui.studio_tools import (
     DatabaseInspectorDialog,
     FormPreviewDialog,
     ProjectOverviewWidget,
+    ProjectSearchDialog,
+    ProjectSearchHit,
     RemindersDialog,
     ReportAdvancedDialog,
     ReportPreviewDialog,
@@ -598,6 +600,7 @@ class StudioWindow(QMainWindow):
         actions_menu.addSeparator()
         self._theme_action = actions_menu.addAction("Переключить тему (Светлая / PyCharm Dark)", self.toggle_theme)
         actions_menu.addAction("Перейти к объекту / отчёту… (Ctrl+N)", self._quick_navigate_dialog)
+        actions_menu.addAction("Поиск по всему проекту… (Ctrl+Shift+F)", self._find_in_project_dialog)
         actions_menu.addAction("Найти действие (Ctrl+Shift+A)…", self._find_action_dialog)
         actions_menu.addSeparator()
         self._undo_action = actions_menu.addAction("Отменить изменение структуры", self.undo)
@@ -661,6 +664,7 @@ class StudioWindow(QMainWindow):
         self._shortcut("Запустить автотест проекта", QKeySequence("Ctrl+Shift+F10"), self.run_smoke_tests)
         self._shortcut("Структура кода (символы)", QKeySequence("Ctrl+F12"), self._focus_symbols_tree)
         self._shortcut("Перейти к объекту / отчёту", QKeySequence("Ctrl+N"), self._quick_navigate_dialog)
+        self._shortcut("Поиск по всему проекту", QKeySequence("Ctrl+Shift+F"), self._find_in_project_dialog)
         self._shortcut("Найти действие Studio", QKeySequence("Ctrl+Shift+A"), self._find_action_dialog)
         self._shortcut("Переключить тему IDE", QKeySequence("Ctrl+Alt+T"), self.toggle_theme)
         self._shortcut("Панель объектов (Alt+1)", QKeySequence("Alt+1"), lambda: self.entities.setFocus())
@@ -1961,6 +1965,57 @@ class StudioWindow(QMainWindow):
             self.seed_list.setCurrentRow(idx)
         elif kind == "tab":
             self.tabs.setCurrentIndex(idx)
+
+    def _find_in_project_dialog(self) -> None:
+        """Search across all code, fields, table parts, reports, registers, and seeds (Ctrl+Shift+F)."""
+        self._store()
+        initial = ""
+        editor = self._active_code_editor()
+        if editor is not None:
+            selected = editor.textCursor().selectedText().replace("\u2029", "\n").strip()
+            if selected and "\n" not in selected:
+                initial = selected
+        dialog = ProjectSearchDialog(self, self.project, self._jump_to_search_hit, initial_query=initial)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def _jump_to_search_hit(self, hit: ProjectSearchHit) -> None:
+        if hit.kind == "code":
+            self._jump_to_mapped_location(hit.location, hit.entity_name, hit.line, hit.col)
+            return
+        if hit.kind == "entity":
+            self._jump_to_diagnostic(hit.entity_name, "Объект")
+            return
+        if hit.kind == "field":
+            self._jump_to_diagnostic(hit.entity_name, "Объект")
+            target_idx = 0
+            if hit.table_part and self.current is not None:
+                part_idx = next(
+                    (i for i, part in enumerate(self.current.table_parts) if part.name == hit.table_part),
+                    -1,
+                )
+                if part_idx >= 0:
+                    target_idx = part_idx + 1
+            self.table_part.setCurrentIndex(target_idx)
+            if 0 <= hit.field_index < self.fields.rowCount():
+                self.fields.selectRow(hit.field_index)
+                item = self.fields.item(hit.field_index, 0)
+                if item is not None:
+                    self.fields.scrollToItem(item)
+            return
+        if hit.kind == "report":
+            self._jump_to_diagnostic(hit.entity_name, "Отчёты")
+            return
+        if hit.kind == "register":
+            self._jump_to_diagnostic(hit.entity_name, "Регистры")
+            return
+        if hit.kind == "seed":
+            for i in range(self.tabs.count()):
+                if self.tabs.tabText(i) == "Начальные данные":
+                    self.tabs.setCurrentIndex(i)
+                    break
+            if 0 <= hit.item_index < self.seed_list.count():
+                self.seed_list.setCurrentRow(hit.item_index)
 
     def _find_action_dialog(self) -> None:
         """Search and invoke Studio IDE actions & PyCharm shortcuts (Ctrl+Shift+A)."""

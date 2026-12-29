@@ -6,18 +6,32 @@ import csv
 import json
 import math
 import os
+import re
 import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QDate, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QKeySequence,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QPolygonF,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QDateEdit,
@@ -968,32 +982,60 @@ class DatabaseInspectorDialog(QDialog):
         splitter = QSplitter()
         layout.addWidget(splitter, 1)
 
+        left_db = QWidget()
+        left_db_l = QVBoxLayout(left_db)
+        left_db_l.setContentsMargins(0, 0, 0, 0)
+        self.table_filter = QLineEdit()
+        self.table_filter.setPlaceholderText("Фильтр таблиц…")
+        self.table_filter.setClearButtonEnabled(True)
+        self.table_filter.textChanged.connect(self._apply_table_filter)
+        left_db_l.addWidget(self.table_filter)
         self.tables = QListWidget()
         self.tables.currentRowChanged.connect(lambda _row: self._load_table_rows())
-        splitter.addWidget(self.tables)
+        left_db_l.addWidget(self.tables, 1)
+        splitter.addWidget(left_db)
 
         right = QTabWidget()
         data_page = QWidget()
         right_layout = QVBoxLayout(data_page)
         right_layout.setContentsMargins(6, 6, 6, 6)
         filter_row = QHBoxLayout()
+        self.filter_column = QComboBox()
+        self.filter_column.addItem("Все колонки", "")
+        self.filter_column.currentIndexChanged.connect(lambda _i: self._apply_filter())
         self.filter_edit = QLineEdit()
         self.filter_edit.setPlaceholderText("Быстрый фильтр по загруженным строкам…")
+        self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.textChanged.connect(self._apply_filter)
+        self.row_count_label = QLabel("")
+        self.row_count_label.setProperty("muted", True)
         self.schema_label = QLabel("")
         self.schema_label.setWordWrap(True)
         export_csv_btn = QPushButton("Экспорт CSV…")
         export_csv_btn.clicked.connect(self._export_table_csv)
         filter_row.addWidget(QLabel("Фильтр:"))
+        filter_row.addWidget(self.filter_column)
         filter_row.addWidget(self.filter_edit, 1)
+        filter_row.addWidget(self.row_count_label)
         filter_row.addWidget(export_csv_btn)
         right_layout.addLayout(filter_row)
         right_layout.addWidget(self.schema_label)
         self.grid = QTableWidget()
         self.grid.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.grid.setAlternatingRowColors(True)
+        self.grid.setSortingEnabled(True)
+        self.grid.cellDoubleClicked.connect(self._copy_cell_value)
         right_layout.addWidget(self.grid, 1)
         right.addTab(data_page, "Данные таблицы")
+
+        ddl_page = QWidget()
+        ddl_layout = QVBoxLayout(ddl_page)
+        ddl_layout.setContentsMargins(6, 6, 6, 6)
+        self.ddl_view = QPlainTextEdit()
+        self.ddl_view.setReadOnly(True)
+        self.ddl_view.setPlaceholderText("Выберите таблицу слева для просмотра CREATE TABLE и индексов.")
+        ddl_layout.addWidget(self.ddl_view, 1)
+        right.addTab(ddl_page, "Схема и индексы")
 
         sql_page = QWidget()
         sql_layout = QVBoxLayout(sql_page)
@@ -1004,7 +1046,11 @@ class DatabaseInspectorDialog(QDialog):
         sql_bar = QHBoxLayout()
         run_sql_btn = QPushButton("Выполнить запрос")
         run_sql_btn.setProperty("primary", True)
+        run_sql_btn.setToolTip("Выполнить запрос (Ctrl+Enter)")
         run_sql_btn.clicked.connect(self._run_readonly_sql)
+        sql_sc = QShortcut(QKeySequence("Ctrl+Return"), self.sql_edit)
+        sql_sc.setContext(Qt.ShortcutContext.WidgetShortcut)
+        sql_sc.activated.connect(self._run_readonly_sql)
         self.sql_status = QLabel("Готово")
         sql_bar.addWidget(run_sql_btn)
         sql_bar.addWidget(self.sql_status, 1)
@@ -1074,8 +1120,26 @@ class DatabaseInspectorDialog(QDialog):
         except (OSError, sqlite3.Error) as exc:
             self.summary.setText(f"Ошибка чтения базы: {exc}")
             return
+        self._apply_table_filter(self.table_filter.text())
         if self.tables.count() > 0:
             self.tables.setCurrentRow(0)
+
+    def _apply_table_filter(self, needle: str = "") -> None:
+        query = needle.strip().casefold()
+        for idx in range(self.tables.count()):
+            item = self.tables.item(idx)
+            if item is not None:
+                item.setHidden(bool(query) and query not in item.text().casefold())
+
+    def _copy_cell_value(self, row: int, col: int) -> None:
+        item = self.grid.item(row, col)
+        if item is not None:
+            clipboard = QApplication.clipboard()
+            if clipboard is not None:
+                clipboard.setText(item.text())
+                header = self.grid.horizontalHeaderItem(col)
+                col_name = header.text() if header is not None else f"#{col + 1}"
+                self.row_count_label.setText(f"Скопировано ({col_name})")
 
     def _load_table_rows(self) -> None:
         item = self.tables.currentItem()
@@ -1089,10 +1153,34 @@ class DatabaseInspectorDialog(QDialog):
                 columns = [col[1] for col in info]
                 col_types = ", ".join(f"{col[1]}: {col[2] or 'ANY'}" for col in info)
                 rows = conn.execute(f"SELECT * FROM {quoted} LIMIT 500").fetchall()
+                ddl_row = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table_name,),
+                ).fetchone()
+                idx_rows = conn.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name=? ORDER BY name",
+                    (table_name,),
+                ).fetchall()
         except (OSError, sqlite3.Error) as exc:
             self.schema_label.setText(f"Ошибка: {exc}")
             return
         self.schema_label.setText(f"Колонки: {col_types}" + (" (показаны первые 500)" if len(rows) == 500 else ""))
+        ddl_parts = [ddl_row[0].strip() + ";" if ddl_row and ddl_row[0] else "-- DDL недоступен"]
+        if idx_rows:
+            ddl_parts.append("\n-- Индексы")
+            for idx_name, idx_sql in idx_rows:
+                ddl_parts.append(f"{idx_sql.strip()};" if idx_sql else f"-- {idx_name} (внутренний индекс)")
+        self.ddl_view.setPlainText("\n".join(ddl_parts))
+        prev_col = self.filter_column.currentData()
+        self.filter_column.blockSignals(True)
+        self.filter_column.clear()
+        self.filter_column.addItem("Все колонки", "")
+        for col_name in columns:
+            self.filter_column.addItem(col_name, col_name)
+        restore_idx = self.filter_column.findData(prev_col)
+        self.filter_column.setCurrentIndex(max(0, restore_idx))
+        self.filter_column.blockSignals(False)
+        was_sorting = self.grid.isSortingEnabled()
+        self.grid.setSortingEnabled(False)
         self.grid.clear()
         self.grid.setColumnCount(len(columns))
         self.grid.setHorizontalHeaderLabels(columns)
@@ -1101,20 +1189,42 @@ class DatabaseInspectorDialog(QDialog):
             for c_idx, val in enumerate(row):
                 text = "" if val is None else str(val)
                 self.grid.setItem(r_idx, c_idx, QTableWidgetItem(text))
+        self.grid.setSortingEnabled(was_sorting)
         self.grid.resizeColumnsToContents()
         self._apply_filter()
 
     def _apply_filter(self) -> None:
         needle = self.filter_edit.text().strip().casefold()
-        for row in range(self.grid.rowCount()):
+        target_col_name = self.filter_column.currentData() or ""
+        target_col = -1
+        if target_col_name:
+            for c in range(self.grid.columnCount()):
+                hdr = self.grid.horizontalHeaderItem(c)
+                if hdr is not None and hdr.text() == target_col_name:
+                    target_col = c
+                    break
+        total = self.grid.rowCount()
+        visible_count = 0
+        for row in range(total):
             if not needle:
-                self.grid.setRowHidden(row, False)
-                continue
-            matched = any(
-                (item := self.grid.item(row, col)) is not None and needle in item.text().casefold()
-                for col in range(self.grid.columnCount())
-            )
+                matched = True
+            elif target_col >= 0:
+                item = self.grid.item(row, target_col)
+                matched = item is not None and needle in item.text().casefold()
+            else:
+                matched = any(
+                    (item := self.grid.item(row, col)) is not None and needle in item.text().casefold()
+                    for col in range(self.grid.columnCount())
+                )
             self.grid.setRowHidden(row, not matched)
+            if matched:
+                visible_count += 1
+        if total == 0:
+            self.row_count_label.setText("")
+        elif needle:
+            self.row_count_label.setText(f"{visible_count} / {total}")
+        else:
+            self.row_count_label.setText(f"Строк: {total}")
 
     def _export_table_csv(self) -> None:
         item = self.tables.currentItem()
@@ -2586,3 +2696,218 @@ class ProjectOverviewWidget(QWidget):
         if 0 <= row < len(self._diagnostics):
             diag = self._diagnostics[row]
             self._on_navigate(diag.entity_name, diag.tab)
+
+
+@dataclass(frozen=True)
+class ProjectSearchHit:
+    """Single match returned by global project search (Ctrl+Shift+F)."""
+
+    kind: str
+    location: str
+    entity_name: str
+    line: int
+    col: int
+    preview: str
+    table_part: str = ""
+    field_index: int = -1
+    item_index: int = -1
+
+    def format_label(self) -> str:
+        loc = f"{self.entity_name} · {self.location}" if self.entity_name else self.location
+        if self.kind == "code" and self.line >= 0:
+            loc = f"{loc}:{self.line + 1}"
+        snippet = self.preview.strip()
+        if len(snippet) > 120:
+            snippet = snippet[:117] + "…"
+        return f"[{loc}]  {snippet}"
+
+
+def search_project(
+    project: StudioProject,
+    query: str,
+    *,
+    case_sensitive: bool = False,
+    whole_word: bool = False,
+    limit: int = 300,
+) -> list[ProjectSearchHit]:
+    """Search across code, fields, table parts, reports, registers, and seeds."""
+    needle = query.strip()
+    if not needle:
+        return []
+    flags = 0 if case_sensitive else re.IGNORECASE
+    pattern_text = rf"\b{re.escape(needle)}\b" if whole_word else re.escape(needle)
+    regex = re.compile(pattern_text, flags)
+    hits: list[ProjectSearchHit] = []
+
+    def add_hit(hit: ProjectSearchHit) -> bool:
+        hits.append(hit)
+        return len(hits) < limit
+
+    def scan_text(location: str, entity_name: str, text: str) -> bool:
+        if not text:
+            return True
+        for lineno, line_text in enumerate(text.splitlines()):
+            match = regex.search(line_text)
+            if match is not None:
+                if not add_hit(ProjectSearchHit(
+                    kind="code", location=location, entity_name=entity_name,
+                    line=lineno, col=match.start(), preview=line_text,
+                )):
+                    return False
+        return True
+
+    if not scan_text("Код перед объектами", "", project.imports):
+        return hits
+    if not scan_text("Код после объектов", "", project.logic):
+        return hits
+
+    for entity in project.entities:
+        meta_blob = f"{entity.label} ({entity.name})" + (f" [{entity.section}]" if entity.section else "")
+        if regex.search(meta_blob) and not add_hit(ProjectSearchHit(
+            kind="entity", location="Объект", entity_name=entity.name, line=0, col=0, preview=meta_blob,
+        )):
+            return hits
+        for f_idx, fld in enumerate(entity.fields):
+            field_blob = f"{fld.label} {fld.name} {fld.kind} {fld.target} {fld.choices} {fld.placeholder}".strip()
+            if regex.search(field_blob) and not add_hit(ProjectSearchHit(
+                kind="field", location="Поле", entity_name=entity.name,
+                line=0, col=0, preview=f"{fld.label} ({fld.name}: {fld.target or fld.kind})",
+                field_index=f_idx,
+            )):
+                return hits
+        for part in entity.table_parts:
+            if regex.search(f"{part.label} {part.name}") and not add_hit(ProjectSearchHit(
+                kind="field", location=f"Таблица {part.name}", entity_name=entity.name,
+                line=0, col=0, preview=f"{part.label} ({part.name})",
+                table_part=part.name, field_index=0,
+            )):
+                return hits
+            for f_idx, fld in enumerate(part.fields):
+                field_blob = f"{fld.label} {fld.name} {fld.kind} {fld.target} {fld.choices} {fld.placeholder}".strip()
+                if regex.search(field_blob) and not add_hit(ProjectSearchHit(
+                    kind="field", location=f"Таблица {part.name}", entity_name=entity.name,
+                    line=0, col=0, preview=f"{fld.label} ({part.name}.{fld.name})",
+                    table_part=part.name, field_index=f_idx,
+                )):
+                    return hits
+        if not scan_text("Код объекта", entity.name, entity.code):
+            return hits
+        if not scan_text("Код формы", entity.name, entity.form_code):
+            return hits
+
+    for r_idx, rep in enumerate(project.reports):
+        rep_blob = f"{rep.title} {rep.name} {rep.entity} {' '.join(rep.columns)}"
+        if regex.search(rep_blob) and not add_hit(ProjectSearchHit(
+            kind="report", location="Отчёты", entity_name=rep.name,
+            line=0, col=0, preview=f"{rep.title} ({rep.name} ← {rep.entity})",
+            item_index=r_idx,
+        )):
+            return hits
+
+    for g_idx, reg in enumerate(project.registers):
+        members = ", ".join(f"{m.name} {m.label} {m.target}" for m in reg.members)
+        reg_blob = f"{reg.name} {reg.kind} {members}"
+        if regex.search(reg_blob) and not add_hit(ProjectSearchHit(
+            kind="register", location="Регистры", entity_name=reg.name,
+            line=0, col=0, preview=f"{reg.name} ({reg.kind})",
+            item_index=g_idx,
+        )):
+            return hits
+
+    for s_idx, seed in enumerate(project.initial_data):
+        seed_blob = f"{seed.entity} {seed.key} {json.dumps(seed.values, ensure_ascii=False)}"
+        if regex.search(seed_blob) and not add_hit(ProjectSearchHit(
+            kind="seed", location="Начальные данные", entity_name=seed.entity,
+            line=0, col=0, preview=f"{seed.entity} · {seed.key}",
+            item_index=s_idx,
+        )):
+            return hits
+
+    return hits
+
+
+class ProjectSearchDialog(QDialog):
+    """Find text across all code, fields, reports, registers, and seeds (Ctrl+Shift+F)."""
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        project: StudioProject,
+        on_jump: Callable[[ProjectSearchHit], None],
+        initial_query: str = "",
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Поиск по всему проекту (Ctrl+Shift+F)")
+        self.resize(700, 440)
+        self._project = project
+        self._on_jump = on_jump
+
+        layout = QVBoxLayout(self)
+        top = QHBoxLayout()
+        self.query_edit = QLineEdit(initial_query)
+        self.query_edit.setPlaceholderText("Введите строку для поиска в коде, полях, отчётах и данных…")
+        self.query_edit.setClearButtonEnabled(True)
+        self.case_check = QCheckBox("Учитывать регистр")
+        self.word_check = QCheckBox("Целое слово")
+        top.addWidget(self.query_edit, 1)
+        top.addWidget(self.case_check)
+        top.addWidget(self.word_check)
+        layout.addLayout(top)
+
+        self.status_label = QLabel("Введите запрос для поиска.")
+        self.status_label.setProperty("muted", True)
+        layout.addWidget(self.status_label)
+
+        self.results = QListWidget()
+        self.results.itemDoubleClicked.connect(lambda _it: self._activate_current())
+        layout.addWidget(self.results, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        jump_btn = buttons.addButton("Перейти", QDialogButtonBox.ButtonRole.AcceptRole)
+        jump_btn.setProperty("primary", True)
+        jump_btn.clicked.connect(self._activate_current)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+        self.query_edit.textChanged.connect(self._run_search)
+        self.case_check.toggled.connect(lambda _c: self._run_search())
+        self.word_check.toggled.connect(lambda _c: self._run_search())
+        self.query_edit.returnPressed.connect(self._activate_current)
+        enter_sc = QShortcut(QKeySequence(Qt.Key.Key_Return), self.results)
+        enter_sc.setContext(Qt.ShortcutContext.WidgetShortcut)
+        enter_sc.activated.connect(self._activate_current)
+
+        if initial_query:
+            self._run_search()
+
+    def _run_search(self) -> None:
+        query = self.query_edit.text()
+        self.results.clear()
+        if not query.strip():
+            self.status_label.setText("Введите запрос для поиска.")
+            return
+        hits = search_project(
+            self._project,
+            query,
+            case_sensitive=self.case_check.isChecked(),
+            whole_word=self.word_check.isChecked(),
+        )
+        for hit in hits:
+            item = QListWidgetItem(hit.format_label())
+            item.setData(Qt.ItemDataRole.UserRole, hit)
+            self.results.addItem(item)
+        if hits:
+            self.results.setCurrentRow(0)
+            suffix = " (показаны первые 300)" if len(hits) == 300 else ""
+            self.status_label.setText(f"Найдено совпадений: {len(hits)}{suffix}")
+        else:
+            self.status_label.setText("Совпадений не найдено.")
+
+    def _activate_current(self) -> None:
+        item = self.results.currentItem()
+        if item is None:
+            return
+        hit = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(hit, ProjectSearchHit):
+            self._on_jump(hit)
+            self.accept()

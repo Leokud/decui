@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,9 +21,15 @@ from decui.studio_project import (
     StudioRegisterMember,
     StudioReport,
     StudioSeed,
+    StudioTablePart,
     invoice_template,
 )
-from decui.studio_tools import ProjectOverviewWidget
+from decui.studio_tools import (
+    DatabaseInspectorDialog,
+    ProjectOverviewWidget,
+    ProjectSearchDialog,
+    search_project,
+)
 
 
 def _ensure_qapp() -> QApplication:
@@ -243,3 +250,119 @@ def test_studio_app_tab_scroll_console_reveal_and_quick_nav_fields_seeds() -> No
         window._dirty = False
         window.close()
         window.deleteLater()
+
+
+def test_project_global_search_and_jump() -> None:
+    _ensure_qapp()
+    project = StudioProject(
+        title="Поиск",
+        app_id="search_app",
+        imports="# MAGIC_TOKEN в импортах",
+        logic="def configure_app(app):\n    # logic_marker\n    pass",
+        entities=[
+            StudioEntity(
+                name="Invoice",
+                label="Накладные",
+                kind="Документ",
+                fields=[StudioField("total_sum", "Итоговая сумма", kind="Decimal")],
+                table_parts=[
+                    StudioTablePart("items", "Позиции", [StudioField("qty", "Количество", kind="Integer")])
+                ],
+                code="def calc_tax(self):\n    return self.total_sum * 2\n",
+                form_code="def on_open(self):\n    pass  # form_marker\n",
+            ),
+        ],
+        registers=[
+            StudioRegister(
+                "Balances",
+                "Накопление",
+                [StudioRegisterMember("amount", "Сумма", "Resource", "Decimal")],
+            ),
+        ],
+        reports=[StudioReport("SalesRep", "Продажи", "Invoice", ["total_sum"])],
+        initial_data=[StudioSeed("Invoice", "inv1", {"comment": "unique_seed_text"})],
+    )
+
+    # Whole-word & case-sensitive matching
+    hits = search_project(project, "total_sum", whole_word=True)
+    kinds = {h.kind for h in hits}
+    assert {"field", "code", "report"} <= kinds
+    assert search_project(project, "TOTAL_SUM", case_sensitive=True) == []
+    assert any(h.location == "Код перед объектами" for h in search_project(project, "MAGIC_TOKEN"))
+    assert any(h.location == "Код после объектов" for h in search_project(project, "logic_marker"))
+    assert any(h.location == "Код формы" for h in search_project(project, "form_marker"))
+    assert any(h.kind == "register" for h in search_project(project, "Balances"))
+    assert any(h.kind == "seed" for h in search_project(project, "unique_seed_text"))
+    assert any(h.table_part == "items" for h in search_project(project, "Количество"))
+
+    window = StudioWindow()
+    try:
+        window.project = project
+        window._load_project()
+        jumped = []
+        dlg = ProjectSearchDialog(window, project, lambda hit: (jumped.append(hit), window._jump_to_search_hit(hit)), initial_query="qty")
+        assert dlg.results.count() >= 1
+        dlg._activate_current()
+        assert jumped and jumped[0].table_part == "items"
+        assert window.table_part.currentIndex() == 1
+        assert "(items)" in window.table_part.currentText()
+        assert window.fields.currentRow() == 0
+        dlg.deleteLater()
+
+        # Jump straight to code line in entity logic
+        tax_hit = next(h for h in search_project(project, "calc_tax") if h.kind == "code")
+        window._jump_to_search_hit(tax_hit)
+        assert window.tabs.currentIndex() == 0
+        assert window.code.textCursor().blockNumber() == 0
+    finally:
+        window.saved = repr(window.project)
+        window._dirty = False
+        window.close()
+        window.deleteLater()
+
+
+def test_database_inspector_table_filter_column_filter_ddl_and_copy(tmp_path: Path) -> None:
+    app = _ensure_qapp()
+    db_file = tmp_path / "sample.sqlite3"
+    conn = sqlite3.connect(db_file)
+    try:
+        conn.execute("CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, status TEXT)")
+        conn.execute("CREATE INDEX idx_products_status ON products (status)")
+        conn.execute("INSERT INTO products (name, status) VALUES ('Alpha', 'active'), ('Beta', 'archived')")
+        conn.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, note TEXT)")
+        conn.execute("INSERT INTO orders (note) VALUES ('First')")
+        conn.commit()
+    finally:
+        conn.close()
+
+    dlg = DatabaseInspectorDialog(None, db_file)
+    try:
+        assert dlg.tables.count() == 2
+        dlg.table_filter.setText("prod")
+        assert not dlg.tables.item(1).isHidden()
+        assert dlg.tables.item(0).isHidden()
+        dlg.table_filter.clear()
+
+        # Select products table
+        prod_row = next(i for i in range(dlg.tables.count()) if dlg.tables.item(i).data(Qt.ItemDataRole.UserRole) == "products")
+        dlg.tables.setCurrentRow(prod_row)
+        assert dlg.grid.isSortingEnabled()
+        assert "CREATE TABLE products" in dlg.ddl_view.toPlainText()
+        assert "idx_products_status" in dlg.ddl_view.toPlainText()
+        assert dlg.row_count_label.text() == "Строк: 2"
+
+        # Column-scoped filter
+        status_idx = dlg.filter_column.findData("status")
+        assert status_idx > 0
+        dlg.filter_column.setCurrentIndex(status_idx)
+        dlg.filter_edit.setText("active")
+        assert dlg.row_count_label.text() == "1 / 2"
+
+        # Double-click copies cell value to clipboard
+        dlg.grid.setSortingEnabled(False)
+        dlg._copy_cell_value(0, 1)
+        assert app.clipboard().text() == "Alpha"
+        assert "Скопировано" in dlg.row_count_label.text()
+    finally:
+        dlg.close()
+        dlg.deleteLater()
