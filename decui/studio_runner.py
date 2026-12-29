@@ -10,11 +10,10 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from decui import Database
+from decui import Database, Registry
 from decui.accounts import Account, set_current_account
 from decui.fields import RefField
 from decui.files import stage_decui_backup
-from decui.registry import get_all_entities, get_all_reports
 from decui.reports import ChoiceParam, DateParam, RefParam
 
 
@@ -36,13 +35,18 @@ def _json_encode(value: Any) -> Any:
     return value
 
 
+def _project_registry(app_mod: Any) -> Registry | None:
+    registry = getattr(app_mod, "registry", None)
+    return registry if isinstance(registry, Registry) else None
+
+
 def _open_preview_db(app_mod: Any, mode: str, db_path: str | None, work_dir: Path) -> Database:
     if mode == "db" and db_path:
         staged = work_dir / "staged_preview.sqlite3"
         stage_decui_backup(Path(db_path), staged)
-        db = Database(str(staged))
+        db = Database(str(staged), registry=_project_registry(app_mod))
     else:
-        db = Database.memory()
+        db = Database.memory(registry=_project_registry(app_mod))
         seed_fn = getattr(app_mod, "_seed_initial_data", None)
         if callable(seed_fn):
             set_current_account(Account("studio_preview", "admin"))
@@ -61,7 +65,7 @@ def run_report_preview(payload: dict[str, Any]) -> dict[str, Any]:
     set_current_account(Account("studio_preview", "admin"))
     try:
         db = _open_preview_db(app_mod, mode, db_path, Path.cwd())
-        rep_cls = next((r for r in get_all_reports() if r.__name__ == report_name), None)
+        rep_cls = db.registry.reports.get(report_name)
         if rep_cls is None:
             raise ValueError(f"Отчёт «{report_name}» не найден.")
 
@@ -75,7 +79,7 @@ def run_report_preview(payload: dict[str, Any]) -> dict[str, Any]:
                 "required": param.required,
             }
             if isinstance(param, RefParam):
-                target = param.resolve_target()
+                target = param.resolve_target(db.registry)
                 meta["choices"] = [
                     [item.id, str(getattr(item, param.representation_field, None) or item) if param.representation_field else str(item)]
                     for item in db.list(target) if item.id is not None
@@ -96,7 +100,8 @@ def run_report_preview(payload: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(param, DateParam) and name in raw_params:
                 parsed_params[name] = raw_params[name]
 
-        rows = rep_cls().execute(db, **parsed_params)
+        with db.registry.activate():
+            rows = rep_cls().execute(db, **parsed_params)
         columns = [
             {
                 "title": col.title,
@@ -132,11 +137,11 @@ def capture_seeds(db_path: str) -> list[dict[str, Any]]:
     set_current_account(Account("studio_capture", "admin"))
     try:
         db = Database(
-            str(staged), column_renames=getattr(app, "_DECUI_COLUMN_RENAMES", None),
+            str(staged), registry=_project_registry(app), column_renames=getattr(app, "_DECUI_COLUMN_RENAMES", None),
             table_part_renames=getattr(app, "_DECUI_TABLE_PART_RENAMES", None),
         )
         db._check_ready()
-        entities = get_all_entities()
+        entities = db.registry.entities.values()
         key_map: dict[tuple[str, int], str] = {}
         records_by_cls: list[tuple[type, list[Any]]] = []
         for cls in entities:
@@ -151,7 +156,7 @@ def capture_seeds(db_path: str) -> list[dict[str, Any]]:
             if value is None:
                 return None
             if isinstance(field, RefField) and isinstance(value, int):
-                target_cls = field.resolve_target()
+                target_cls = field.resolve_target(db.registry)
                 return key_map.get((target_cls.__name__, value))
             if isinstance(value, datetime.datetime):
                 return value.isoformat()

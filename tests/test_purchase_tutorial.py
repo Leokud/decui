@@ -21,19 +21,7 @@ EXAMPLE = ROOT / "examples/features/purchase_orders.py"
 
 
 @pytest.fixture
-def lesson(monkeypatch):
-    from sqlalchemy.orm import declarative_base
-
-    from decui import movement, orm, registry
-
-    monkeypatch.setattr(registry, "_entity_registry", {})
-    monkeypatch.setattr(registry, "_report_registry", {})
-    monkeypatch.setattr(movement, "_REGISTRY", {})
-    base = declarative_base()
-    for name, table in orm.Base.metadata.tables.items():
-        if name.startswith("_erp_"):
-            table.to_metadata(base.metadata)
-    monkeypatch.setattr(orm, "Base", base)
+def lesson(isolated_registry):
     return SimpleNamespace(**runpy.run_path(str(EXAMPLE)))
 
 

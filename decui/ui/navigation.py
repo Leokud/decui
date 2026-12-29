@@ -4,6 +4,8 @@ from typing import Callable, Union
 
 from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem, QWidget
 
+from decui.registry import Registry, current_registry
+
 _ItemTarget = Union[type, object]
 
 
@@ -13,10 +15,13 @@ class NavigationPanel(QTreeWidget):
     SEP = "/"
 
     def __init__(
-        self, parent: QWidget | None = None, *, can_read: Callable[[type], bool] | None = None,
+        self, parent: QWidget | None = None, *,
+        can_read: Callable[[type], bool] | None = None,
+        registry: Registry | None = None,
     ) -> None:
         super().__init__(parent)
         self._can_read = can_read
+        self._registry = registry if registry is not None else current_registry()
         self.setHeaderHidden(True)
         self.setIndentation(16)
         self.setWordWrap(True)
@@ -31,8 +36,6 @@ class NavigationPanel(QTreeWidget):
         self._on_select = callback
 
     def _build_tree(self) -> None:
-        from decui.registry import get_all_entities, get_all_reports
-
         self.clear()
         self._item_map.clear()
         self._branch_cache: dict[str, QTreeWidgetItem] = {}
@@ -52,7 +55,7 @@ class NavigationPanel(QTreeWidget):
                 parent = self._branch_cache[sub]
             return self._branch_cache[path]
 
-        for cls in get_all_entities():
+        for cls in self._registry.entities.values():
             if self._can_read is not None and not self._can_read(cls):
                 continue
             sub = (
@@ -65,7 +68,7 @@ class NavigationPanel(QTreeWidget):
             parent: QTreeWidgetItem | QTreeWidget = _branch(sub) if sub else self
             self._add_item(cls._meta.verbose_name, cls, parent)
 
-        for cls in get_all_reports():
+        for cls in self._registry.reports.values():
             sub = (
                 getattr(cls, "__subsystem__", None)
                 or getattr(cls, "__section__", None)

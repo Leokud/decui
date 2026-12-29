@@ -443,7 +443,7 @@ class ListView(QWidget):
             if not isinstance(field, RefField):
                 continue
             try:
-                target_cls = field.resolve_target()
+                target_cls = field.resolve_target(self._db.registry)
                 items = self._db.list(target_cls)
                 rep = field.representation_field
                 mapping: dict[int, str] = {}
@@ -630,7 +630,7 @@ class ListView(QWidget):
             editor = create_editor(field)
             if isinstance(field, RefField) and isinstance(editor, QComboBox):
                 editor.setEditable(False)
-                populate_ref_editor(editor, self._db.list(field.resolve_target()), field.representation_field)
+                populate_ref_editor(editor, self._db.list(field.resolve_target(self._db.registry)), field.representation_field)
             operator = QComboBox()
             operator.setObjectName(f"operator_{name}")
             for title, code in self._filter_operators(field):

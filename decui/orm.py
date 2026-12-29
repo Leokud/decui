@@ -11,61 +11,23 @@ from copy import deepcopy
 from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Any, Callable, TypeVar
+from types import TracebackType
+from typing import TYPE_CHECKING, Any, Callable, Self, TypeVar
 
-from sqlalchemy import (
-    JSON,
-    URL,
-    Column,
-    ForeignKey,
-    Index,
-    Integer,
-    Numeric,
-    String,
-    Table,
-    Text,
-    create_engine,
-    false,
-    func,
-    select,
-)
-from sqlalchemy import (
-    Boolean as SABoolean,
-)
-from sqlalchemy import (
-    Date as SADate,
-)
-from sqlalchemy import (
-    DateTime as SADateTime,
-)
-from sqlalchemy import event as sa_event
-from sqlalchemy import (
-    inspect as sa_inspect,
-)
-from sqlalchemy import (
-    text as sa_text,
-)
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy import URL, create_engine, event as sa_event, false, func, select, text as sa_text
 from sqlalchemy.exc import DataError, IntegrityError, OperationalError, SQLAlchemyError
-from sqlalchemy.orm import Session, declarative_base, sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from .accounts import AccountStore, current_account
-from .fields import (
-    BooleanField,
-    ChoiceField,
-    DateField,
-    DateTimeField,
-    DecimalField,
-    Field,
-    IntegerField,
-    RefField,
-    StringField,
-    TimeField,
-)
+from .fields import DecimalField, RefField
 from .files import copy_sqlite, publish_new_file
-from .movement import create_register_models, get_all_registers
 from .numbering import NumberingService
-from .registry import get_all_entities
+from .persistence.fields import coerce_from_db as _coerce_from_db, coerce_to_db as _coerce_to_db
+from .persistence.migrations import Schema
+from .persistence.models import Base, ModelMap
+from .persistence.preferences import PreferenceStore
+from .persistence.queries import apply_filters
+from .registry import Registry, current_registry
 from .sequence import current_role
 from .workflow import WorkflowEvent
 
@@ -78,53 +40,6 @@ T = TypeVar("T")
 TEntity = TypeVar("TEntity", bound="Entity")
 
 logger = logging.getLogger(__name__)
-
-Base = declarative_base()
-
-
-_WORKFLOW_EVENTS = Table(
-    "_erp_workflow_events",
-    Base.metadata,
-    Column("id", Integer, primary_key=True),
-    Column("entity", String, nullable=False),
-    Column("entity_id", Integer, nullable=False),
-    Column("occurred_at", SADateTime, nullable=False),
-    Column("source", String),
-    Column("target", String, nullable=False),
-    Column("action", String),
-    Column("role", String),
-    Column("login", String),
-    Index("ix_erp_workflow_record", "entity", "entity_id", "id"),
-)
-
-
-_REPORT_VARIANTS = Table(
-    "_erp_report_variants",
-    Base.metadata,
-    Column("owner", String, primary_key=True),
-    Column("report", String, primary_key=True),
-    Column("name", String, primary_key=True),
-    Column("params", JSON, nullable=False),
-)
-
-
-_LIST_SETTINGS = Table(
-    "_erp_list_settings",
-    Base.metadata,
-    Column("owner", String, primary_key=True),
-    Column("entity", String, primary_key=True),
-    Column("settings", JSON, nullable=False),
-)
-
-
-_LIST_VARIANTS = Table(
-    "_erp_list_variants",
-    Base.metadata,
-    Column("owner", String, primary_key=True),
-    Column("entity", String, primary_key=True),
-    Column("name", String, primary_key=True),
-    Column("settings", JSON, nullable=False),
-)
 
 
 def _chunked(items: Iterable[T], size: int = 500) -> Iterator[list[T]]:
@@ -183,68 +98,12 @@ def _enable_fk(dbapi_con: Any, _con_record: Any) -> None:
         logger.warning("Не удалось настроить параметры подключения SQLite.", exc_info=True)
 
 
-def _coerce_to_db(field: Field, val: Any) -> Any:
-    """Convert an entity field value into a SQLite/SQLAlchemy compatible value."""
-    if val is None:
-        return None
-    if isinstance(field, TimeField):
-        if isinstance(val, datetime.time):
-            return f"{val.hour:02d}:{val.minute:02d}"
-        if isinstance(val, datetime.datetime):
-            return f"{val.hour:02d}:{val.minute:02d}"
-    if isinstance(field, DateField):
-        if isinstance(val, datetime.datetime):
-            return val.date()
-        if isinstance(val, str) and val:
-            return field.to_python(val)
-    if isinstance(field, DateTimeField) and isinstance(val, str) and val:
-        return field.to_python(val)
-    if isinstance(field, RefField) and hasattr(val, "_id"):
-        return field.to_python(val)
-    if isinstance(field, ChoiceField) and isinstance(val, (list, tuple)):
-        return field.to_python(val)
-    return val
-
-
-def _coerce_from_db(field: Field, val: Any) -> Any:
-    """Convert a database column value back to Python entity field type."""
-    if val is None:
-        return None
-    if isinstance(field, TimeField) and isinstance(val, str) and ":" in val:
-        parts = val.split(":")
-        return datetime.time(int(parts[0]), int(parts[1]))
-    return val
-
-
-def _date_range_conditions(column: Any, field: Field | None, bounds: Any) -> list[Any]:
-    if not isinstance(field, (DateField, DateTimeField)):
-        raise ValueError("Оператор __date_range доступен только для полей Date и DateTime.")
-    if not isinstance(bounds, (tuple, list)) or len(bounds) != 2 or any(
-        bound is not None
-        and (not isinstance(bound, datetime.date) or isinstance(bound, datetime.datetime))
-        for bound in bounds
-    ):
-        raise ValueError("Передайте две границы периода как даты (datetime.date) или None.")
-
-    start, end = bounds
-    if start is not None and end is not None and start > end:
-        raise ValueError("Начало периода должно быть не позже его окончания.")
-
-    conditions = []
-    if start is not None:
-        lower = datetime.datetime.combine(start, datetime.time.min) if isinstance(field, DateTimeField) else start
-        conditions.append(column >= lower)
-    if end is not None:
-        upper = datetime.datetime.combine(end, datetime.time.max) if isinstance(field, DateTimeField) else end
-        conditions.append(column <= upper)
-    return conditions
-
-
 class Database:
     """Persistence layer — creates SQLAlchemy models, manages sessions, CRUD."""
 
     def __init__(
         self, path: str = ":memory:", echo: bool = False, *,
+        registry: Registry | None = None,
         column_renames: dict[str, dict[str, str]] | None = None,
         table_part_renames: dict[str, dict[str, str]] | None = None,
     ) -> None:
@@ -252,19 +111,16 @@ class Database:
         self._path = path
         self._ready = False
         self._migration_messages: list[str] = []
-        self._base = declarative_base()
-        for table in Base.metadata.tables.values():
-            if table.name.startswith("_erp_"):
-                table.to_metadata(self._base.metadata)
-        self._workflow_events_table = self._base.metadata.tables["_erp_workflow_events"]
-        self._report_variants_table = self._base.metadata.tables["_erp_report_variants"]
-        self._list_settings_table = self._base.metadata.tables["_erp_list_settings"]
-        self._list_variants_table = self._base.metadata.tables["_erp_list_variants"]
-        self._entity_models: dict[type, type] = {}
-        self._tp_models: dict[tuple[type, str], type] = {}
-        self._register_models: dict[type, type] = {}
-        self._table_names: dict[type, str] = {}
-        self._tp_table_names: dict[tuple[type, str], str] = {}
+        self._closed = False
+        self._active_sessions = 0
+        declarations = registry if registry is not None else current_registry()
+        self._models = ModelMap(declarations.snapshot(), Base)
+        self._base = self._models.base
+        tables = self._base.metadata.tables
+        self._workflow_events_table = tables["_erp_workflow_events"]
+        self._list_settings = PreferenceStore(tables["_erp_list_settings"], "entity", "settings")
+        self._list_variants = PreferenceStore(tables["_erp_list_variants"], "entity", "settings")
+        self._report_variants = PreferenceStore(tables["_erp_report_variants"], "report", "params")
         self.notification_handler: Callable[[str], None] | None = None
         self._write_state: ContextVar[tuple[Session, list[Callable[[], None]], list[_CompletionNotice]] | None] = (
             ContextVar("write_state", default=None)
@@ -277,11 +133,12 @@ class Database:
             )
             sa_event.listen(self._engine, "connect", _enable_fk)
             self._session_factory = sessionmaker(bind=self._engine)
+            self._models.prepare(self._engine)
             self.numbering = NumberingService(self._engine)
-            self._prepare_models()
-            self._auto_upgrade(column_renames or {}, table_part_renames or {})
+            self._schema = Schema(self._engine, self._models)
+            self._migration_messages = self._schema.upgrade(column_renames or {}, table_part_renames or {})
             self._base.metadata.create_all(self._engine)
-            self._save_schema_hash()
+            self._schema.save_fingerprint()
             self._backfill_parent_rollups()
             self._ready = True
         except SQLAlchemyError as exc:
@@ -290,360 +147,105 @@ class Database:
             logger.exception("Ошибка при инициализации базы данных")
             self._last_error = str(exc) or type(exc).__name__
 
+    @property
+    def registry(self) -> Registry:
+        """The application declarations captured when the database was opened."""
+        return self._models.registry
+
+    @property
+    def ready(self) -> bool:
+        """Whether initialization succeeded and the database is still open."""
+        return self._ready
+
+    @property
+    def last_error(self) -> str | None:
+        """Startup error, if any. Closing a database preserves this diagnostic."""
+        return self._last_error
+
+    @property
+    def migration_messages(self) -> tuple[str, ...]:
+        """Messages from the last successful schema upgrade."""
+        return tuple(self._migration_messages)
+
     def _get_entity_model(self, entity_class: type) -> type | None:
-        return self._entity_models.get(entity_class)
+        return self._models.entities.get(entity_class)
+
+    def _require_entity_model(self, entity_class: type) -> type:
+        model = self._get_entity_model(entity_class)
+        if model is None:
+            raise RuntimeError(
+                f"Модель для {entity_class.__name__} не создана. "
+                "Включите класс в реестр до открытия базы данных."
+            )
+        return model
 
     def _get_tp_model(self, entity_class: type, tp_name: str) -> type | None:
-        return self._tp_models.get((entity_class, tp_name))
+        return self._models.parts.get((entity_class, tp_name))
 
     def _get_register_model(self, register_cls: type) -> type | None:
-        return self._register_models.get(register_cls)
+        return self._models.registers.get(register_cls)
 
     @classmethod
-    def memory(cls, echo: bool = False) -> Database:
-        """Create an in-memory database."""
-        return cls(":memory:", echo=echo)
+    def memory(cls, echo: bool = False, *, registry: Registry | None = None) -> Self:
+        """Create an in-memory database using the supplied or active metadata."""
+        return cls(":memory:", echo=echo, registry=registry)
 
-    # ------------------------------------------------------------------
-    # Auto schema upgrade
-    # ------------------------------------------------------------------
+    def __enter__(self) -> Self:
+        """Check startup and take responsibility for releasing database connections."""
+        try:
+            self._check_ready()
+        except RuntimeError:
+            self.close()
+            raise
+        return self
 
-    @staticmethod
-    def _field_schema_signature(name: str, field: Field) -> str:
-        info = (
-            f"{name}:{type(field).__name__}:{field.field_type}:"
-            f"{field.required}:{field.unique}:{field.indexed}"
-        )
-        if hasattr(field, "precision"):
-            info += f":{getattr(field, 'precision')}:{getattr(field, 'scale')}"
-        if hasattr(field, "max_length"):
-            info += f":{getattr(field, 'max_length')}"
-        if hasattr(field, "multiline"):
-            info += f":{getattr(field, 'multiline')}"
-        if hasattr(field, "min_value"):
-            info += f":{getattr(field, 'min_value')}"
-        if hasattr(field, "max_value"):
-            info += f":{getattr(field, 'max_value')}"
-        if hasattr(field, "target"):
-            tgt = getattr(field, "target")
-            tname = tgt.__name__ if isinstance(tgt, type) else str(tgt)
-            info += f":{tname}"
-            if isinstance(field, RefField) and field.on_delete != "RESTRICT":
-                info += f":{field.on_delete}"
-        return info
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Release pooled connections. Finish any active transaction before closing."""
+        if self._closed:
+            return
+        if self._active_sessions:
+            raise RuntimeError("Завершите транзакцию или сеанс перед закрытием базы данных.")
+        if hasattr(self, "_engine"):
+            self._engine.dispose()
+        self._ready = False
+        self._closed = True
+
+    def new(self, entity_class: type[TEntity], /, **values: Any) -> TEntity:
+        """Construct an unsaved record using form defaults, with explicit values taking precedence."""
+        self._check_ready()
+        self._require_entity_model(entity_class)
+        meta = entity_class._meta
+        with self.registry.activate():
+            for name, default in meta.defaults.items():
+                if name not in values and (name in meta.fields or name in meta.table_parts):
+                    values[name] = default(self) if callable(default) else default
+            return entity_class(**values)
 
     def _schema_hash(self) -> str:
-        """Compute a deterministic hash of registered entities and registers."""
-        import hashlib
-
-        h = hashlib.md5()
-        h.update(b"_erp_workflow_events:role,login")
-        for cls in sorted(get_all_entities(), key=lambda c: c.__name__):
-            h.update(cls.__name__.encode())
-            for name, field in cls._meta.fields.items():
-                h.update(self._field_schema_signature(name, field).encode())
-            for tp_name, tp in cls._meta.table_parts.items():
-                h.update(f"tp:{tp_name}".encode())
-                for fname, ffield in tp.fields.items():
-                    h.update(self._field_schema_signature(fname, ffield).encode())
-        for reg in sorted(get_all_registers(), key=lambda r: r.__name__):
-            rmeta = reg._register_meta
-            h.update(f"reg:{rmeta.name}:{rmeta.register_type}".encode())
-            for dn, dv in rmeta.dimensions.items():
-                tgt = getattr(dv, "target", None)
-                tname = tgt.__name__ if isinstance(tgt, type) else (str(tgt) if tgt is not None else "")
-                h.update(f"dim:{dn}:{dv.field_type}:{dv.required}:{tname}".encode())
-            for rn, rv in rmeta.resources.items():
-                h.update(f"res:{rn}:{rv.field_type}:{rv.required}".encode())
-        return h.hexdigest()[:12]
-
-    def _save_schema_hash(self) -> None:
-        try:
-            with self._engine.connect() as conn:
-                conn.execute(
-                    sa_text("CREATE TABLE IF NOT EXISTS _erp_config (key TEXT PRIMARY KEY, value TEXT)")
-                )
-                conn.execute(
-                    sa_text("INSERT OR REPLACE INTO _erp_config (key, value) VALUES ('schema_hash', :h)"),
-                    {"h": self._schema_hash()},
-                )
-                conn.commit()
-        except Exception:
-            logger.warning("Не удалось сохранить хеш схемы базы данных.", exc_info=True)
-
-    def _column_rename_plan(self, renames: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
-        tables: dict[str, str] = {}
-        for entity in get_all_entities():
-            tables[entity.__name__] = self._table_names.get(entity, self._table_name(entity))
-            tables.update({
-                f"{entity.__name__}.{name}": self._tp_table_names.get(
-                    (entity, name), f"{self._table_name(entity)}_{self._table_name_str(name)}",
-                )
-                for name in entity._meta.table_parts
-            })
-        result = {}
-        for name, changes in renames.items():
-            table_name = tables.get(name)
-            if table_name is None:
-                raise ValueError(f"Переименование столбцов: объект «{name}» не найден.")
-            columns = set(self._base.metadata.tables[table_name].columns.keys())
-            targets = set(changes.values())
-            if (
-                len(targets) != len(changes) or not targets <= columns
-                or set(changes) & columns or targets & {"id", "parent_id"}
-            ):
-                raise ValueError(f"Переименование столбцов для «{name}»: проверьте старые и новые имена.")
-            result[table_name] = changes
-        return result
-
-    def _table_part_rename_plan(self, renames: dict[str, dict[str, str]]) -> dict[str, str]:
-        entities = {entity.__name__: entity for entity in get_all_entities()}
-        plan: dict[str, str] = {}
-        destinations: set[str] = set()
-        known_tables = {name.casefold() for name in self._base.metadata.tables}
-        for name, changes in renames.items():
-            entity = entities.get(name)
-            if entity is None:
-                raise ValueError(f"Переименование таблиц: объект «{name}» не найден.")
-            parent_table = self._table_names.get(entity, self._table_name(entity))
-            for old, new in changes.items():
-                part = entity._meta.table_parts.get(new)
-                source = f"{parent_table}_{self._table_name_str(old)}"
-                dest = self._tp_table_names.get((entity, new), part.table_name if part is not None else "")
-                if (
-                    part is None or source.casefold() in known_tables
-                    or source in plan or dest in destinations
-                ):
-                    raise ValueError(f"Переименование таблиц для «{name}»: проверьте «{old}» и «{new}».")
-                plan[source] = dest
-                destinations.add(dest)
-        return plan
-
-    def _auto_upgrade(
-        self, renames: dict[str, dict[str, str]], part_renames: dict[str, dict[str, str]],
-    ) -> None:
-        """Apply explicit renames and additive SQLite changes in one transaction."""
-        if not renames and not part_renames and sa_inspect(self._engine).has_table("_erp_config"):
-            with self._engine.connect() as conn:
-                row = conn.execute(
-                    sa_text("SELECT value FROM _erp_config WHERE key = 'schema_hash'")
-                ).fetchone()
-            if row and row[0] == self._schema_hash():
-                return
-
-        plan = self._column_rename_plan(renames) if renames else {}
-        table_plan = self._table_part_rename_plan(part_renames) if part_renames else {}
-        messages: list[str] = []
-        with self._engine.begin() as conn:
-            conn.exec_driver_sql("BEGIN IMMEDIATE")
-            inspector = sa_inspect(conn)
-            existing_tables = set(inspector.get_table_names())
-            dialect = conn.dialect
-            quote = dialect.identifier_preparer.quote
-            for old, new in table_plan.items():
-                if old not in existing_tables:
-                    if new in existing_tables:
-                        messages.append(f"Таблица «{new}» уже существует, «{old}» отсутствует.")
-                    else:
-                        messages.append(f"Таблица «{old}» отсутствует. Создаётся новая таблица «{new}».")
-                    continue
-                if new in existing_tables:
-                    raise ValueError(f"Уже существуют обе таблицы «{old}» и «{new}».")
-                conn.exec_driver_sql(f"ALTER TABLE {quote(old)} RENAME TO {quote(new)}")
-                existing_tables.remove(old)
-                existing_tables.add(new)
-                messages.append(f"Переименована таблица: «{old}» → «{new}».")
-            for table in self._base.metadata.sorted_tables:
-                if table.name not in existing_tables:
-                    if table.name in plan:
-                        messages.append(f"Таблица «{table.name}» отсутствует. Колонки создаются вместе с ней.")
-                    continue
-                db_cols = {c["name"] for c in inspector.get_columns(table.name)}
-                for old, new in plan.get(table.name, {}).items():
-                    if old not in db_cols:
-                        if new in db_cols:
-                            messages.append(f"{table.name}: колонка «{new}» уже существует, «{old}» отсутствует.")
-                        else:
-                            messages.append(f"{table.name}: колонка «{old}» отсутствует. Добавляется «{new}».")
-                        continue
-                    if new in db_cols:
-                        raise ValueError(f"Таблица {table.name}: уже существуют оба столбца «{old}» и «{new}».")
-                    conn.exec_driver_sql(
-                        f"ALTER TABLE {quote(table.name)} RENAME COLUMN {quote(old)} TO {quote(new)}"
-                    )
-                    db_cols.remove(old)
-                    db_cols.add(new)
-                    messages.append(f"{table.name}: переименована колонка «{old}» → «{new}».")
-                removed = db_cols - set(table.columns.keys())
-                if removed:
-                    raise ValueError(
-                        f"Таблица {table.name}: требуется миграция для столбцов {', '.join(sorted(removed))}"
-                    )
-                for col in table.columns:
-                    if col.name in db_cols:
-                        continue
-                    col_type = col.type.compile(dialect=dialect)
-                    conn.exec_driver_sql(
-                        f"ALTER TABLE {quote(table.name)} ADD COLUMN {quote(col.name)} {col_type}"
-                    )
-                    if col.unique:
-                        uq_name = f"uq_{table.name}_{col.name}"
-                        conn.exec_driver_sql(
-                            f"CREATE UNIQUE INDEX IF NOT EXISTS {quote(uq_name)} "
-                            f"ON {quote(table.name)} ({quote(col.name)})"
-                        )
-                existing_indexes = {idx["name"] for idx in inspector.get_indexes(table.name)}
-                for idx in table.indexes:
-                    if idx.name and idx.name not in existing_indexes:
-                        idx.create(conn)
-
-        self._migration_messages = messages
-
-    # ------------------------------------------------------------------
-    # Model generation
-    # ------------------------------------------------------------------
-
-    def _prepare_models(self) -> None:
-        entities = get_all_entities()
-        for entity_class in entities:
-            entity_class._meta.prepare_choice_filters()
-        for entity_class in entities:
-            owner = entity_class.__owner_field__
-            fields = entity_class._meta.fields
-            restrictions = (entity_class.__field_write_roles__ or {}).keys() | (entity_class.__field_read_roles__ or {}).keys()
-            known_fields = set(fields) | {
-                f"{name}.{column}" for name, part in entity_class._meta.table_parts.items()
-                for column in part.fields
-            }
-            route = entity_class.__workflow__
-            system = {"date", "number", "posted", owner}
-            if route is not None:
-                system.update((route.field, route.assignee_field))
-            if system & (entity_class.__field_read_roles__ or {}).keys():
-                raise ValueError(f"{entity_class.__name__}: системное поле нельзя скрыть по роли.")
-            if restrictions - known_fields:
-                raise ValueError(f"{entity_class.__name__}: неизвестный реквизит в правах на изменение.")
-            if owner is not None and not isinstance(fields.get(owner), StringField):
-                raise ValueError(f"{entity_class.__name__}: для владельца требуется строковое поле.")
-            if owner is not None or entity_class.__permissions__ is not None:
-                if any(isinstance(item, RefField) and item.on_delete == "CASCADE" for item in fields.values()):
-                    raise ValueError(f"{entity_class.__name__}: защищённая запись требует удаления через API DECUI.")
-            if entity_class not in self._entity_models:
-                self._create_model(entity_class)
-            for tp_name, tp in entity_class._meta.table_parts.items():
-                if (entity_class, tp_name) not in self._tp_models:
-                    self._create_tp_model(entity_class, tp_name, tp)
-        create_register_models(self._engine, self._base, models=self._register_models)
+        return self._schema.fingerprint()
 
     def _init_models(self) -> None:
         """Backward-compatible wrapper ensuring models and tables exist."""
-        self._prepare_models()
+        self._check_ready()
+        self._models.prepare(self._engine)
         self._base.metadata.create_all(self._engine)
-
-    def _create_model(self, entity_class: type) -> type:
-        table_name = self._table_name(entity_class)
-        attrs: dict[str, Any] = {
-            "__tablename__": table_name,
-            "__table_args__": {"extend_existing": True},
-            "id": Column(Integer, primary_key=True, autoincrement=True),
-        }
-        for name, field in entity_class._meta.fields.items():
-            attrs[name] = self._column_for_field(field)
-
-        model = type(f"{entity_class.__name__}Model", (self._base,), attrs)
-        self._entity_models[entity_class] = model
-        self._table_names[entity_class] = table_name
-        entity_class._meta.orm_model = model
-        entity_class._meta.table_name = table_name
-        return model
-
-    def _create_tp_model(
-        self,
-        parent_class: type,
-        tp_name: str,
-        tp: Any,
-    ) -> type:
-        parent_table = self._table_name(parent_class)
-        table_name = f"{parent_table}_{self._table_name_str(tp_name)}"
-        attrs: dict[str, Any] = {
-            "__tablename__": table_name,
-            "__table_args__": {"extend_existing": True},
-            "id": Column(Integer, primary_key=True, autoincrement=True),
-            "parent_id": Column(
-                Integer,
-                ForeignKey(f"{parent_table}.id", ondelete="CASCADE"),
-                nullable=False,
-            ),
-        }
-        for name, field in tp.fields.items():
-            attrs[name] = self._column_for_field(field)
-        model = type(f"{parent_class.__name__}_{tp_name}Model", (self._base,), attrs)
-        self._tp_models[(parent_class, tp_name)] = model
-        self._tp_table_names[(parent_class, tp_name)] = table_name
-        tp.orm_model = model
-        tp.table_name = table_name
-        return model
-
-    # ------------------------------------------------------------------
-    # Column mapping
-    # ------------------------------------------------------------------
-
-    def _column_for_field(self, field: Field) -> Column:
-        nullable = not field.required
-        col_kwargs: dict[str, Any] = {
-            "nullable": nullable,
-            "index": bool(field.indexed),
-            "unique": bool(field.unique),
-        }
-
-        if isinstance(field, StringField):
-            if getattr(field, "multiline", False):
-                return Column(Text, **col_kwargs)
-            return Column(String(field.max_length or 255), **col_kwargs)
-
-        if isinstance(field, IntegerField):
-            return Column(Integer, **col_kwargs)
-
-        if isinstance(field, DecimalField):
-            return Column(Numeric(field.precision, field.scale), **col_kwargs)
-
-        if isinstance(field, BooleanField):
-            return Column(SABoolean, default=field.default, **col_kwargs)
-
-        if isinstance(field, DateField):
-            return Column(SADate, **col_kwargs)
-
-        if isinstance(field, DateTimeField):
-            return Column(SADateTime, **col_kwargs)
-
-        if isinstance(field, TimeField):
-            return Column(String(5), **col_kwargs)  # HH:MM
-
-        if isinstance(field, ChoiceField):
-            return Column(String(255), **col_kwargs)  # VAL1|VAL2|...
-
-        if isinstance(field, RefField):
-            target = field.resolve_target()
-            target_table = self._table_name(target)
-            return Column(
-                Integer,
-                ForeignKey(f"{target_table}.id", ondelete=field.on_delete),
-                **col_kwargs,
-            )
-
-        raise TypeError(f"Unsupported field type: {type(field).__name__}")
-
-    # ------------------------------------------------------------------
-    # Session
-    # ------------------------------------------------------------------
 
     @contextmanager
     def session(self) -> Iterator[Session]:
+        # Initial rollup backfill uses a session before startup is complete.
+        if self._closed or self._last_error is not None:
+            self._check_ready()
         state = self._write_state.get()
         if state is not None:
             yield state[0]
             return
         sess = self._session_factory()
+        self._active_sessions += 1
         try:
             yield sess
             sess.commit()
@@ -651,121 +253,52 @@ class Database:
             sess.rollback()
             raise
         finally:
-            sess.close()
+            try:
+                sess.close()
+            finally:
+                self._active_sessions -= 1
+
+    @contextmanager
+    def _preference_session(self, action: str) -> Iterator[Session]:
+        self._check_ready()
+        try:
+            with self.session() as session:
+                yield session
+        except SQLAlchemyError as exc:
+            raise _translate_sql_error(action, exc) from exc
 
     def list_settings(self, entity: type) -> dict[str, Any] | None:
-        self._check_ready()
-        account = current_account()
-        table = self._list_settings_table
-        try:
-            with self.session() as session:
-                return session.scalar(select(table.c.settings).where(
-                    table.c.owner == (account.login if account else ""),
-                    table.c.entity == entity.__name__,
-                ))
-        except SQLAlchemyError as exc:
-            raise _translate_sql_error("чтении настроек списка", exc) from exc
+        with self._preference_session("чтении настроек списка") as session:
+            return self._list_settings.load(session, entity.__name__)
 
     def save_list_settings(self, entity: type, settings: dict[str, Any]) -> None:
-        self._check_ready()
-        account = current_account()
-        table = self._list_settings_table
-        statement = sqlite_insert(table).values(
-            owner=account.login if account else "", entity=entity.__name__, settings=settings,
-        )
-        try:
-            with self.session() as session:
-                session.execute(statement.on_conflict_do_update(
-                    index_elements=["owner", "entity"], set_={"settings": statement.excluded.settings},
-                ))
-        except SQLAlchemyError as exc:
-            raise _translate_sql_error("сохранении настроек списка", exc) from exc
+        with self._preference_session("сохранении настроек списка") as session:
+            self._list_settings.save(session, entity.__name__, settings)
 
     def list_variants(self, entity: type) -> dict[str, dict[str, Any]]:
-        self._check_ready()
-        account = current_account()
-        table = self._list_variants_table
-        query = select(table.c.name, table.c.settings).where(
-            table.c.owner == (account.login if account else ""),
-            table.c.entity == entity.__name__,
-        ).order_by(table.c.name)
-        try:
-            with self.session() as session:
-                return {name: settings for name, settings in session.execute(query)}
-        except SQLAlchemyError as exc:
-            raise _translate_sql_error("чтении вариантов списка", exc) from exc
+        with self._preference_session("чтении вариантов списка") as session:
+            return self._list_variants.variants(session, entity.__name__)
 
     def save_list_variant(self, entity: type, name: str, settings: dict[str, Any]) -> None:
-        self._check_ready()
-        account = current_account()
-        table = self._list_variants_table
-        statement = sqlite_insert(table).values(
-            owner=account.login if account else "", entity=entity.__name__, name=name, settings=settings,
-        )
-        try:
-            with self.session() as session:
-                session.execute(statement.on_conflict_do_update(
-                    index_elements=["owner", "entity", "name"], set_={"settings": statement.excluded.settings},
-                ))
-        except SQLAlchemyError as exc:
-            raise _translate_sql_error("сохранении варианта списка", exc) from exc
+        with self._preference_session("сохранении варианта списка") as session:
+            self._list_variants.save(session, entity.__name__, settings, name=name)
 
     def delete_list_variant(self, entity: type, name: str) -> None:
-        self._check_ready()
-        account = current_account()
-        table = self._list_variants_table
-        try:
-            with self.session() as session:
-                session.execute(table.delete().where(
-                    table.c.owner == (account.login if account else ""),
-                    table.c.entity == entity.__name__, table.c.name == name,
-                ))
-        except SQLAlchemyError as exc:
-            raise _translate_sql_error("удалении варианта списка", exc) from exc
+        with self._preference_session("удалении варианта списка") as session:
+            self._list_variants.delete(session, entity.__name__, name)
 
     def report_variants(self, report: str) -> dict[str, dict[str, Any]]:
         """Read named report settings for the current application user."""
-        self._check_ready()
-        account = current_account()
-        variants = self._report_variants_table
-        query = select(variants.c.name, variants.c.params).where(
-            variants.c.owner == (account.login if account else ""),
-            variants.c.report == report,
-        ).order_by(variants.c.name)
-        try:
-            with self.session() as session:
-                return {name: params for name, params in session.execute(query)}
-        except SQLAlchemyError as exc:
-            raise _translate_sql_error("чтении вариантов отчёта", exc) from exc
+        with self._preference_session("чтении вариантов отчёта") as session:
+            return self._report_variants.variants(session, report)
 
     def save_report_variant(self, report: str, name: str, params: dict[str, Any]) -> None:
-        self._check_ready()
-        account = current_account()
-        variants = self._report_variants_table
-        statement = sqlite_insert(variants).values(
-            owner=account.login if account else "", report=report, name=name, params=params,
-        )
-        try:
-            with self.session() as session:
-                session.execute(statement.on_conflict_do_update(
-                    index_elements=["owner", "report", "name"], set_={"params": statement.excluded.params},
-                ))
-        except SQLAlchemyError as exc:
-            raise _translate_sql_error("сохранении варианта отчёта", exc) from exc
+        with self._preference_session("сохранении варианта отчёта") as session:
+            self._report_variants.save(session, report, params, name=name)
 
     def delete_report_variant(self, report: str, name: str) -> None:
-        self._check_ready()
-        account = current_account()
-        variants = self._report_variants_table
-        try:
-            with self.session() as session:
-                session.execute(variants.delete().where(
-                    variants.c.owner == (account.login if account else ""),
-                    variants.c.report == report,
-                    variants.c.name == name,
-                ))
-        except SQLAlchemyError as exc:
-            raise _translate_sql_error("удалении варианта отчёта", exc) from exc
+        with self._preference_session("удалении варианта отчёта") as session:
+            self._report_variants.delete(session, report, name)
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
@@ -782,7 +315,7 @@ class Database:
             start = len(restore)
             first_notification = len(notifications)
             try:
-                with sess.begin_nested():
+                with self.registry.activate(), sess.begin_nested():
                     yield sess
             except BaseException:
                 for undo in reversed(restore[start:]):
@@ -796,7 +329,7 @@ class Database:
         notifications: list[_CompletionNotice] = []
         messages: list[str] = []
         try:
-            with self.session() as sess:
+            with self.registry.activate(), self.session() as sess:
                 # Start the transaction before hook reads and SQLite savepoints.
                 sess.connection().exec_driver_sql("BEGIN IMMEDIATE")
                 token = self._write_state.set((sess, restore, notifications))
@@ -928,7 +461,7 @@ class Database:
                     if index < len(stored):
                         expected = getattr(stored[index], name)
                     else:
-                        default = field.default() if callable(field.default) else field.default
+                        default = field.get_default()
                         expected = _coerce_to_db(field, field.to_python(default)) if default is not None else None
                     actual = _coerce_to_db(field, row.get(name))
                     if index < len(stored) and f"{part_name}.{name}" in masked and actual is None:
@@ -967,7 +500,8 @@ class Database:
             entity._data.clear()
             entity._data.update(data)
             for name, items in tables.items():
-                items[:] = rows[name]
+                # Restore the exact draft, bypassing LineItemsCollection normalization and defaults.
+                list.__setitem__(items, slice(None), rows[name])
             entity._table_data = tables
             object.__setattr__(entity, "_id", identifier)
             if entity.__workflow__ is not None:
@@ -995,6 +529,7 @@ class Database:
         from .entity import Document
 
         self._check_ready()
+        self._require_entity_model(type(entity))
         if not self.can_edit(entity):
             raise PermissionError("Изменение записи недоступно.")
         command = entity._meta.commands.get(name)
@@ -1018,10 +553,12 @@ class Database:
         self._check_ready()
         if not isinstance(document, Document):
             raise TypeError("Провести можно только документ.")
+        self._require_entity_model(type(document))
         if not self.can_post(document):
             raise PermissionError("Проведение документа недоступно.")
         self._require_full_entity(document)
-        errors = document.validate()
+        with self.registry.activate():
+            errors = document.validate()
         if errors:
             raise ValueError("\n".join(errors))
 
@@ -1076,7 +613,7 @@ class Database:
         if self.masked_fields(entity) or self.get(entity, document.id) is None:
             raise PermissionError("Движения документа недоступны.")
         result: dict[type, list[dict[str, Any]]] = {}
-        for register in get_all_registers():
+        for register in self.registry.registers.values():
             rows = get_records(self, register, doc_type=entity.__name__, doc_id=document.id)
             if rows:
                 result[register] = rows
@@ -1123,7 +660,7 @@ class Database:
         value = _coerce_to_db(entity._meta.fields[child_date], entity._data.get(child_date))
         if parent_id is None or value is None:
             return
-        parent = field.resolve_target()
+        parent = field.resolve_target(self.registry)
         model = self._get_entity_model(parent)
         if model is None:
             raise ValueError(f"Модель «{parent._meta.verbose_name}» недоступна.")
@@ -1150,7 +687,7 @@ class Database:
             return
         ref = child._meta.fields[rule.link]
         assert isinstance(ref, RefField)
-        target = ref.resolve_target()
+        target = ref.resolve_target(self.registry)
         parent_model = self._get_entity_model(target)
         child_model = self._get_entity_model(child)
         if parent_model is None or child_model is None:
@@ -1192,7 +729,7 @@ class Database:
     def _backfill_parent_rollups(self) -> None:
         rules = {
             cls: cls.__parent_rollups__
-            for cls in sorted(get_all_entities(), key=lambda entity: entity.__name__)
+            for cls in sorted(self.registry.entities.values(), key=lambda entity: entity.__name__)
             if cls.__parent_rollups__
         }
         if not rules:
@@ -1215,9 +752,8 @@ class Database:
             ids = {previous.get(rule.link), getattr(model, rule.link)} - {None}
             self._refresh_parent_rollup(sess, type(entity), rule, ids)
 
-    @staticmethod
-    def _cascade_rollup_sources(entity_class: type[Entity]) -> set[type[Entity]]:
-        entities = get_all_entities()
+    def _cascade_rollup_sources(self, entity_class: type[Entity]) -> set[type[Entity]]:
+        entities = self.registry.entities.values()
         sources = {item for item in entities if item.__parent_rollups__}
         if not sources:
             return set()
@@ -1225,7 +761,7 @@ class Database:
         for child in entities:
             for field in child._meta.fields.values():
                 if isinstance(field, RefField) and field.on_delete == "CASCADE":
-                    parent = field.resolve_target()
+                    parent = field.resolve_target(self.registry)
                     children.setdefault(parent, set()).add(child)
         affected: set[type[Entity]] = set()
         pending = list(children.get(entity_class, ()))
@@ -1238,7 +774,7 @@ class Database:
 
     def _register_query(self, sess: Session, model: Any, *, write: bool = False) -> Any:
         query = sess.query(model)
-        for entity_class in get_all_entities():
+        for entity_class in self.registry.entities.values():
             if not entity_class.__owner_field__ and entity_class.__permissions__ is None and not entity_class.__field_read_roles__:
                 continue
             document_model = self._get_entity_model(entity_class)
@@ -1259,7 +795,7 @@ class Database:
         return query
 
     def _require_register_document(self, sess: Session, doc_type: str | None, doc_id: int | None) -> None:
-        for entity_class in get_all_entities():
+        for entity_class in self.registry.entities.values():
             if entity_class.__name__ != doc_type:
                 continue
             self._require_permission(entity_class, "post")
@@ -1311,9 +847,11 @@ class Database:
         if include_table_parts and (parts or entity_class.__owner_field__) and self._write_state.get() is None:
             # SQLite's default transaction mode does not start a transaction on SELECT.
             sess.connection().exec_driver_sql("BEGIN")
-        entities = [self._model_to_entity(model, entity_class) for model in query.all()]
-        if parts and entities:
-            self._load_table_parts(sess, entity_class, entities)
+        # Protected defaults and custom field converters may consult the application registry.
+        with self.registry.activate():
+            entities = [self._model_to_entity(model, entity_class) for model in query.all()]
+            if parts and entities:
+                self._load_table_parts(sess, entity_class, entities)
         return entities
 
     def _load_table_parts(self, sess: Session, entity_class: type[TEntity], entities: list[TEntity]) -> None:
@@ -1350,18 +888,12 @@ class Database:
         self._check_ready()
         self._require_permission(type(entity), "read" if _approval_only else ("create" if entity._id is None else "update"))
         self._require_full_entity(entity)
+        model_class = self._require_entity_model(type(entity))
         if validate:
-            errs = entity.validate()
+            with self.registry.activate():
+                errs = entity.validate()
             if errs:
                 raise ValueError("\n".join(errs))
-
-        model_class = self._get_entity_model(type(entity))
-        if model_class is None:
-            self._prepare_models()
-            self._base.metadata.create_all(self._engine)
-            model_class = self._get_entity_model(type(entity))
-        if model_class is None:
-            raise RuntimeError(f"Модель для {type(entity).__name__} не создана")
 
         workflow = entity.__workflow__
         original_state = getattr(entity, "_workflow_state", None)
@@ -1379,7 +911,7 @@ class Database:
                     if model is None:
                         if entity.__owner_field__:
                             raise PermissionError("Запись недоступна для текущего пользователя.")
-                        raise ValueError(f"{type(entity).__name__} id={entity._id} not found")
+                        raise ValueError(f"Запись {type(entity).__name__} с id={entity._id} не найдена.")
                 was_posted = entity._meta.is_document and not creating and bool(model.posted)
                 if _draft_only and was_posted:
                     raise ValueError("Документ проведён. Перепроведите его или отмените проведение перед сохранением.")
@@ -1462,7 +994,7 @@ class Database:
                     self._save_table_parts(entity, sess, creating=creating)
                 if workflow_event is not None:
                     previous, target = workflow_event
-                    entity_table = self._table_names.get(type(entity), entity._meta.table_name)
+                    entity_table = self._models.tables[type(entity)]
                     sess.execute(self._workflow_events_table.insert().values(
                         entity=entity_table, entity_id=entity._id,
                         occurred_at=datetime.datetime.now(datetime.UTC).replace(tzinfo=None),
@@ -1539,9 +1071,10 @@ class Database:
         self._check_ready()
         if entity._id is None or entity.__workflow__ is None:
             return []
+        model = self._require_entity_model(type(entity))
         workflow_events = self._workflow_events_table
         events = workflow_events.c
-        entity_table = self._table_names.get(type(entity), entity._meta.table_name)
+        entity_table = self._models.tables[type(entity)]
         record = (events.entity == entity_table, events.entity_id == entity._id)
         start = (
             select(func.coalesce(func.max(events.id), 0))
@@ -1550,11 +1083,9 @@ class Database:
         )
         # A creation event separates records if SQLite reuses a deleted row's id.
         query = select(workflow_events).where(*record, events.id >= start).order_by(events.id.desc())
-        model = self._get_entity_model(type(entity))
-        if model is not None:
-            condition = self._read_condition(type(entity), model)
-            if condition is not None:
-                query = query.where(events.entity_id.in_(select(model.id).where(condition)))
+        condition = self._read_condition(type(entity), model)
+        if condition is not None:
+            query = query.where(events.entity_id.in_(select(model.id).where(condition)))
         try:
             with self.session() as session:
                 return [
@@ -1626,7 +1157,7 @@ class Database:
             source = connection.driver_connection
             protected = any(
                 item.__owner_field__ or item.__permissions__ is not None or item.__field_read_roles__
-                for item in get_all_entities()
+                for item in self.registry.entities.values()
             )
             with closing(source.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_erp_accounts'"
@@ -1646,6 +1177,8 @@ class Database:
         return path
 
     def _check_ready(self) -> None:
+        if self._closed:
+            raise RuntimeError("База данных закрыта.")
         if not self._ready:
             raise RuntimeError(
                 f"База данных не инициализирована: {self._last_error or 'неизвестная ошибка'}"
@@ -1654,9 +1187,7 @@ class Database:
     def get(self, entity_class: type[TEntity], id: int) -> TEntity | None:
         """Load a single entity by primary key (includes table part rows)."""
         self._check_ready()
-        model_class = self._get_entity_model(entity_class)
-        if model_class is None:
-            raise RuntimeError(f"Модель для {entity_class.__name__} не создана")
+        model_class = self._require_entity_model(entity_class)
         try:
             with self.session() as sess:
                 query = self._visible_query(sess, entity_class, model_class).filter_by(id=id).limit(1)
@@ -1668,9 +1199,7 @@ class Database:
     def list(self, entity_class: type[TEntity], *, include_table_parts: bool = False) -> list[TEntity]:
         """Return all visible entities, optionally including table part rows."""
         self._check_ready()
-        model_class = self._get_entity_model(entity_class)
-        if model_class is None:
-            raise RuntimeError(f"Модель для {entity_class.__name__} не создана")
+        model_class = self._require_entity_model(entity_class)
         try:
             with self.session() as sess:
                 query = self._visible_query(sess, entity_class, model_class)
@@ -1696,85 +1225,14 @@ class Database:
         Either bound may be None. Set ``include_table_parts=True`` to load table part rows.
         """
         self._check_ready()
-        model_class = self._get_entity_model(entity_class)
-        if model_class is None:
-            raise RuntimeError(f"Модель для {entity_class.__name__} не создана")
+        model_class = self._require_entity_model(entity_class)
         try:
             with self.session() as sess:
                 query = self._visible_query(sess, entity_class, model_class)
-                for key, raw_val in kwargs.items():
-                    if "__" in key:
-                        field_name, op = key.rsplit("__", 1)
-                    else:
-                        field_name, op = key, "eq"
-
-                    if not self.can_read_field(entity_class, field_name):
-                        raise PermissionError("Поле отбора недоступно для текущей роли.")
-                    if not hasattr(model_class, field_name):
-                        raise ValueError(
-                            f"Поле '{field_name}' не существует в {entity_class.__name__}"
-                        )
-                    col = getattr(model_class, field_name)
-                    fdef = entity_class._meta.fields.get(field_name)
-
-                    if op == "date_range":
-                        query = query.filter(*_date_range_conditions(col, fdef, raw_val))
-                        continue
-                    if op == "isnull":
-                        query = query.filter(col.is_(None) if raw_val else col.is_not(None))
-                        continue
-                    if op == "in":
-                        vals = [
-                            _coerce_to_db(fdef, x) if fdef else x
-                            for x in raw_val
-                        ]
-                        query = query.filter(col.in_(vals))
-                        continue
-
-                    if op == "between":
-                        lower, upper = raw_val
-                        if fdef is not None:
-                            lower, upper = _coerce_to_db(fdef, lower), _coerce_to_db(fdef, upper)
-                        query = query.filter(col.between(lower, upper))
-                        continue
-
-                    val = _coerce_to_db(fdef, raw_val) if fdef else raw_val
-                    if op == "eq":
-                        query = query.filter(col == val)
-                    elif op == "ne":
-                        query = query.filter(col != val)
-                    elif op == "gt":
-                        query = query.filter(col > val)
-                    elif op == "gte":
-                        query = query.filter(col >= val)
-                    elif op == "lt":
-                        query = query.filter(col < val)
-                    elif op == "lte":
-                        query = query.filter(col <= val)
-                    elif op == "literal_contains":
-                        query = query.filter(col.contains(val, autoescape=True))
-                    elif op == "contains":
-                        query = query.filter(col.contains(val))
-                    elif op == "icontains":
-                        query = query.filter(col.ilike(f"%{val}%"))
-                    else:
-                        raise ValueError(f"Неподдерживаемый оператор фильтрации: __{op}")
-
-                if order_by:
-                    desc = order_by.startswith("-")
-                    col_name = order_by[1:] if desc else order_by
-                    if not self.can_read_field(entity_class, col_name):
-                        raise PermissionError("Поле сортировки недоступно для текущей роли.")
-                    if not hasattr(model_class, col_name):
-                        raise ValueError(
-                            f"Поле сортировки '{col_name}' не найдено в {entity_class.__name__}"
-                        )
-                    ocol = getattr(model_class, col_name)
-                    query = query.order_by(ocol.desc() if desc else ocol.asc())
-
-                if limit is not None:
-                    query = query.limit(limit)
-
+                query = apply_filters(
+                    query, entity_class, model_class, kwargs,
+                    can_read=self.can_read_field, order_by=order_by, limit=limit,
+                )
                 return self._read_entities(sess, query, entity_class, include_table_parts)
         except SQLAlchemyError as exc:
             raise _translate_sql_error("фильтрации", exc) from exc
@@ -1803,9 +1261,7 @@ class Database:
         if entity._id is None:
             return
         self._require_permission(type(entity), "delete")
-        model_class = self._get_entity_model(type(entity))
-        if model_class is None:
-            raise RuntimeError(f"Модель для {type(entity).__name__} не создана")
+        model_class = self._require_entity_model(type(entity))
         try:
             with self._write_transaction() as sess:
                 model = self._visible_query(sess, type(entity), model_class, write=True).filter_by(id=entity._id).first()
@@ -1814,7 +1270,7 @@ class Database:
                 if model is not None:
                     entity.before_delete(self)
                     if entity._meta.is_document:
-                        for register in get_all_registers():
+                        for register in self.registry.registers.values():
                             movement = self._get_register_model(register)
                             if movement is not None:
                                 sess.query(movement).filter_by(doc_id=entity._id, doc_type=type(entity).__name__).delete()
@@ -1833,20 +1289,3 @@ class Database:
         entity = self.get(entity_class, id)
         if entity is not None:
             self.delete(entity)
-
-    # ------------------------------------------------------------------
-    # Utilities
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _table_name(entity_class: type) -> str:
-        return Database._table_name_str(entity_class.__name__)
-
-    @staticmethod
-    def _table_name_str(name: str) -> str:
-        parts: list[str] = []
-        for i, ch in enumerate(name):
-            if ch.isupper() and i > 0:
-                parts.append("_")
-            parts.append(ch.lower())
-        return "".join(parts)

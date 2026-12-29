@@ -323,7 +323,7 @@ class ReportView(QWidget):
             if isinstance(param, RefParam):
                 widget = self._param_widgets.get(name)
                 if isinstance(widget, QComboBox):
-                    target = param.resolve_target()
+                    target = param.resolve_target(self._db.registry)
                     items = self._db.list(target)
                     populate_ref_editor(widget, items, param.representation_field)
         self._update_result_status()
@@ -400,7 +400,7 @@ class ReportView(QWidget):
 
         if isinstance(param, RefParam):
             w = QComboBox()
-            target = param.resolve_target()
+            target = param.resolve_target(self._db.registry)
             items = self._db.list(target)
             populate_ref_editor(w, items, param.representation_field)
             if param.default is not None:
@@ -735,7 +735,8 @@ class ReportView(QWidget):
             return
 
         try:
-            rows = self._report_instance.execute(self._db, **params)
+            with self._db.registry.activate():
+                rows = self._report_instance.execute(self._db, **params)
             self._show_results(rows)
         except Exception as exc:
             if params == self._applied_params:

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from .entity import Entity
 from .fields import DateField, DateTimeField
+from .registry import current_registry
 
 if TYPE_CHECKING:
     from .orm import Database
@@ -92,15 +93,12 @@ class Version(Entity):
 
 # ── Роли и права ───────────────────────────────────────────────────
 
-_ROLES: dict[str, list[str]] = {}  # role_name -> [permission, ...]
-
-
 def define_role(name: str, permissions: list[str]) -> None:
-    _ROLES[name] = permissions
+    current_registry().define_role(name, permissions)
 
 
 def has_permission(role: str, permission: str) -> bool:
-    return permission in _ROLES.get(role, [])
+    return permission in current_registry().roles.get(role, ())
 
 
 _current_role: ContextVar[str] = ContextVar("decui_current_role", default="admin")

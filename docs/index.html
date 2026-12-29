@@ -924,10 +924,23 @@
         <h1>Концепции и архитектура DECUI</h1>
         <p>Добро пожаловать в пошаговый интерактивный учебник по <b>DECUI</b> — декларативному Python-фреймворку для разработки настольных бизнес-приложений и ERP-систем.</p>
 
+        <h2>Быстрая установка (Windows и Linux)</h2>
+        <p>Скрипт автоматически установит <code>uv</code>, Python 3.12+, фреймворк DECUI со всеми зависимостями (PySide6, SQLAlchemy, PyInstaller) и добавит <b>DECUI Studio</b> в меню приложений (Linux) или в меню «Пуск» и на Рабочий стол (Windows).</p>
+        <p><b>Linux</b> (<a href="install.sh">install.sh</a>):</p>
+        <div class="code-container" id="install-linux">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-bash">curl -fsSL https://leokud.github.io/decui/install.sh | bash</code></pre>
+        </div>
+        <p><b>Windows PowerShell</b> (<a href="install.ps1">install.ps1</a>):</p>
+        <div class="code-container" id="install-windows">
+          <button class="copy-btn" onclick="copyCode(this)">Копировать</button>
+          <pre><code class="language-powershell">irm https://leokud.github.io/decui/install.ps1 | iex</code></pre>
+        </div>
+
         <h2>Первый запуск в DECUI Studio</h2>
         <ol>
-          <li>Установите DECUI (<code>pip install decui</code> или <code>uv tool install decui</code>) и запустите <code>decui-studio</code> (или <code>decui studio</code>).
-            В клоне репозитория выполните <code>uv run decui studio</code>.</li>
+          <li>Запустите <b>DECUI Studio</b> из меню приложений / «Пуск» или командой <code>decui-studio</code> (либо <code>decui studio</code>).
+            Если устанавливаете вручную: <code>pip install decui</code> или <code>uv tool install decui</code>; в клоне репозитория выполните <code>uv run decui studio</code>.</li>
           <li>Нажмите «Открыть пример „Заказы и накладные“», затем «Запустить».
             В разделе «Склад → Заказы» откройте готовый заказ, создайте накладную на его основании и проведите её.</li>
           <li>Вернитесь в Studio. На вкладке «Объект» откройте «Накладные»,

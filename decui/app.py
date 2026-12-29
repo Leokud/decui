@@ -29,6 +29,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from decui.accounts import Account, AccountStore, current_account, set_current_account
 from decui.orm import Database
+from decui.registry import Registry
 from decui.sequence import current_role, set_role
 from decui.ui.editors import configure_message_box, show_ui_error
 from decui.ui.form import AutoForm
@@ -55,6 +56,7 @@ class ERPApplication:
         title: str = "ERP Система",
         window_size: tuple[int, int] = (1200, 800),
         *,
+        registry: Registry | None = None,
         app_id: str | None = None,
         db_filename: str = "data.sqlite3",
         start: type | None = None,
@@ -75,10 +77,6 @@ class ERPApplication:
         theme = theme if theme is not None else "light"
         resolve_theme(theme)
 
-        from decui.registry import get_all_entities, get_all_reports
-        entities = [e.__name__ for e in get_all_entities()]
-        reports = [r.__name__ for r in get_all_reports()]
-
         if db_path is None and app_id is not None:
             if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", app_id) is None:
                 raise ValueError("app_id должен содержать латинские буквы, цифры, дефис или подчёркивание")
@@ -90,7 +88,10 @@ class ERPApplication:
             db_path = str(directory / db_filename)
         if db_path is None:
             db_path = ":memory:"
-        self._db = Database(path=db_path, column_renames=column_renames, table_part_renames=table_part_renames)
+        self._db = Database(
+            path=db_path, registry=registry, column_renames=column_renames,
+            table_part_renames=table_part_renames,
+        )
 
         self._main_window = _MainWindow(
             self._db,
@@ -100,23 +101,23 @@ class ERPApplication:
         )
         self._main_window.resize(*window_size)
 
-        if not self._db._ready:
+        if not self._db.ready:
             msg = QMessageBox()
             msg.setIcon(QMessageBox.Icon.Critical)
             msg.setWindowTitle("Ошибка инициализации БД")
             msg.setText(
                 f"Путь: {db_path}\n"
-                f"Сущности: {entities}\n"
-                f"Отчёты: {reports}"
+                f"Сущности: {list(self._db.registry.entities)}\n"
+                f"Отчёты: {list(self._db.registry.reports)}"
             )
-            if self._db._last_error:
-                msg.setDetailedText(self._db._last_error)
+            if self._db.last_error:
+                msg.setDetailedText(self._db.last_error)
             configure_message_box(msg)
             msg.exec()
         self.account: Account | None = None
         self._previous_role = current_role()
         self._previous_account = current_account()
-        self._startup_ok = self._db._ready
+        self._startup_ok = self._db.ready
         if self._startup_ok and local_accounts:
             self._startup_ok = self._sign_in()
         if self._startup_ok and first_run is not None:
@@ -224,8 +225,9 @@ class ERPApplication:
         try:
             if not self._startup_ok:
                 return 1
-            self._main_window.show()
-            return self._qt_app.exec()
+            with self._db.registry.activate():
+                self._main_window.show()
+                return self._qt_app.exec()
         finally:
             self._main_window._remember_active_list()
             if self.account is not None:
@@ -290,7 +292,9 @@ class _MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
         # Navigation
-        self._nav = NavigationPanel(can_read=lambda entity_class: self._db.allows(entity_class, "read"))
+        self._nav = NavigationPanel(
+            registry=database.registry, can_read=lambda entity_class: self._db.allows(entity_class, "read"),
+        )
         self._nav.setObjectName("navigation")
         self._nav.on_select(self._on_navigate)
         splitter.addWidget(self._nav)
@@ -379,8 +383,6 @@ class _MainWindow(QMainWindow):
         return not isinstance(form, AutoForm) or form._confirm_close()
 
     def _show_welcome(self) -> None:
-        from decui.registry import get_all_entities, get_all_reports
-
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         body = QWidget()
@@ -395,7 +397,7 @@ class _MainWindow(QMainWindow):
         sub.setStyleSheet("opacity: 0.75; font-size: 14px;")
         v.addWidget(sub)
 
-        entities = [item for item in get_all_entities() if self._db.allows(item, "read")]
+        entities = [item for item in self._db.registry.entities.values() if self._db.allows(item, "read")]
         if entities:
             v.addWidget(QLabel("<h3>Разделы и данные</h3>"))
             for i in range(0, min(len(entities), 6), 3):
@@ -408,7 +410,7 @@ class _MainWindow(QMainWindow):
                 row.addStretch()
                 v.addLayout(row)
 
-        reports = get_all_reports()
+        reports = list(self._db.registry.reports.values())
         if reports:
             v.addWidget(QLabel("<h3>Аналитика и отчёты</h3>"))
             for i in range(0, min(len(reports), 6), 3):

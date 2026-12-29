@@ -8,6 +8,8 @@ from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
 from .entity import Entity
+from .references import Reference
+from .registry import current_registry
 
 if TYPE_CHECKING:
     from .orm import Database
@@ -30,7 +32,7 @@ class Dimension:
         self.required = required
 
 
-class RefDimension(Dimension):
+class RefDimension(Dimension, Reference):
     """Измерение-ссылка на справочник."""
 
     target: type | str
@@ -47,12 +49,6 @@ class RefDimension(Dimension):
         super().__init__(name, int, required=required)
         self.target = target
         self.representation_field = representation_field
-
-    def resolve_target(self) -> type:
-        if isinstance(self.target, str):
-            from .registry import get_entity
-            return get_entity(self.target)
-        return self.target
 
 
 class Resource:
@@ -156,16 +152,13 @@ LedgerEntry = Movement
 
 # ── Регистрация ────────────────────────────────────────────────────
 
-_REGISTRY: dict[str, type[Any]] = {}
-
-
 def register_register(cls: type[TReg]) -> type[TReg]:
-    _REGISTRY[cls.__name__] = cls
+    current_registry().include(cls)
     return cls
 
 
 def get_all_registers() -> list[type[Any]]:
-    return list(_REGISTRY.values())
+    return list(current_registry().registers.values())
 
 
 # ── Декоратор регистра ─────────────────────────────────────────────
@@ -266,13 +259,11 @@ def create_register_models(
     return result
 
 
-def _resolve_register_model(db: Database, register_cls: type[Any]) -> type[Any] | None:
-    getter = getattr(db, "_get_register_model", None)
-    if callable(getter):
-        model = getter(register_cls)
-        if model is not None:
-            return model
-    return register_cls._register_meta.orm_model
+def _resolve_register_model(db: Database, register_cls: type[Any]) -> type[Any]:
+    model = db._get_register_model(register_cls)
+    if model is None:
+        raise ValueError(f"Регистр «{register_cls.__name__}» не входит в состав этой базы.")
+    return model
 
 
 def _validate_dim_filters(
@@ -317,8 +308,6 @@ def write_movements(db: Database, movements: list[Movement]) -> None:
             db._require_register_document(session, mv.doc_type, mv.doc_id)
             meta = mv.register._register_meta
             model_class = _resolve_register_model(db, mv.register)
-            if model_class is None:
-                continue
             row = model_class()
             eff_period = mv.period
             if eff_period is None:
@@ -366,8 +355,6 @@ def clear_movements(
         return  # Guard against wiping an entire register accidentally
 
     model_class = _resolve_register_model(db, register_cls)
-    if model_class is None:
-        return
     with db.session() as session:
         q = db._register_query(session, model_class, write=True)
         if doc_id is not None:
@@ -397,8 +384,6 @@ def _get_balance(
     db._check_ready()
     meta = register_cls._register_meta
     model_class = _resolve_register_model(db, register_cls)
-    if model_class is None:
-        return []
     _validate_dim_filters(meta, model_class, dim_filters)
     if group_by:
         for g in group_by:
@@ -513,8 +498,6 @@ def get_records(
     db._check_ready()
     meta = register_cls._register_meta
     model_class = _resolve_register_model(db, register_cls)
-    if model_class is None:
-        return []
     _validate_dim_filters(meta, model_class, dim_filters)
     with db.session() as session:
         q = db._register_query(session, model_class)

@@ -83,6 +83,8 @@ from .movement import (
 )
 from .printing import PrintForm, PrintTable
 from .registry import (
+    Registry,
+    current_registry,
     catalog,
     document,
     lookup,
@@ -148,6 +150,8 @@ __all__ = [
     # Application & Database
     "ERPApplication",
     "Database",
+    "Registry",
+    "current_registry",
     "ReminderService",
     "ReminderDialog",
     "celebrate_goal_completed",

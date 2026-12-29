@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
+from .references import Reference
+
 if TYPE_CHECKING:
     from .orm import Database
 
@@ -173,7 +175,7 @@ def register_report_rows(
             ids = [row[name] for row in rows if row[name] is not None]
             if not ids:
                 continue
-            target = dimension.resolve_target()
+            target = dimension.resolve_target(db.registry)
             labels: dict[int, str] = {}
             for batch in _chunked(dict.fromkeys(ids), 500):
                 entities = db.filter(target, id__in=batch)
@@ -300,7 +302,7 @@ class ChoiceParam(ReportParam):
         self.choices = choices
 
 
-class RefParam(ReportParam):
+class RefParam(ReportParam, Reference):
     """Reference filter, optionally prefilled when opening from a record card."""
 
     target: type | str
@@ -320,12 +322,6 @@ class RefParam(ReportParam):
         self.target = target
         self.representation_field = representation_field
         self.from_record = from_record
-
-    def resolve_target(self) -> type:
-        if isinstance(self.target, str):
-            from .registry import get_entity
-            return get_entity(self.target)
-        return self.target
 
 
 # ── Report metadata ────────────────────────────────────────────────

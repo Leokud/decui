@@ -16,7 +16,6 @@ from typing import (
     dataclass_transform,
     get_args,
     get_origin,
-    overload,
 )
 
 from .commands import Command, get_command_meta
@@ -32,7 +31,7 @@ from .fields import (
     StringField,
     TimeField,
 )
-
+from .rows import LineItemsCollection, TablePart
 from .workflow import Workflow
 
 if TYPE_CHECKING:
@@ -42,19 +41,6 @@ if TYPE_CHECKING:
     from .printing import PrintForm
 
 TEntity = TypeVar("TEntity", bound="Entity")
-
-_FIELD_SPECIFIERS = (
-    Field,
-    StringField,
-    IntegerField,
-    DecimalField,
-    BooleanField,
-    DateField,
-    DateTimeField,
-    TimeField,
-    ChoiceField,
-    RefField,
-)
 
 
 # ── Type-annotation inference helper ─────────────────────────────────
@@ -136,100 +122,6 @@ def _get_class_annotations(cls: type) -> dict[str, Any]:
 
 
 # ── Table part ─────────────────────────────────────────────────────
-
-class TablePart:
-    """Metadata container & descriptor for a table-part (line items within a document)."""
-
-    def __init__(
-        self,
-        name: str,
-        fields: dict[str, Field],
-        verbose_name: str | None = None,
-    ) -> None:
-        self.name = name
-        self.verbose_name = verbose_name or name
-        self.fields = fields
-        self.orm_model: type | None = None
-        self.table_name: str = ""
-
-    def clone(self) -> TablePart:
-        cloned_fields = {k: copy.copy(v) for k, v in self.fields.items()}
-        return TablePart(self.name, cloned_fields, self.verbose_name)
-
-    @overload
-    def __get__(self, instance: None, owner: Any) -> Self: ...
-
-    @overload
-    def __get__(self, instance: object, owner: Any = None) -> LineItemsCollection: ...
-
-    def __get__(self, instance: object | None, owner: Any = None) -> Any:
-        if instance is None:
-            return self
-        table_data = getattr(instance, "_table_data", {})
-        items = table_data.get(self.name)
-        if items is None:
-            items = LineItemsCollection([], parent=instance, tp_meta=self)
-            table_data[self.name] = items
-        elif not isinstance(items, LineItemsCollection):
-            items = LineItemsCollection(items, parent=instance, tp_meta=self)
-            table_data[self.name] = items
-        return items
-
-
-class LineItemsCollection(list):
-    """Convenience list wrapper for table parts / child tables.
-
-    Preserves 100% list compatibility (indexing, iteration, append) while adding:
-      - .add(**kwargs): creates, converts, and appends a row dict
-      - .total(field="amount"): computes sum of specified field
-      - .clear(): clears rows
-    """
-
-    def __init__(
-        self,
-        items: list[dict[str, Any]] | None = None,
-        *,
-        parent: Any = None,
-        tp_meta: TablePart | None = None,
-    ) -> None:
-        super().__init__()
-        self._parent = parent
-        self._tp_meta = tp_meta
-        for item in items or []:
-            self.append(item)
-
-    def _normalize_row(self, raw: dict[str, Any]) -> dict[str, Any]:
-        row: dict[str, Any] = {}
-        if self._tp_meta is not None:
-            for fname, field in self._tp_meta.fields.items():
-                default = field.default() if callable(field.default) else field.default
-                val = raw.get(fname, default)
-                if val is not None:
-                    val = field.to_python(val)
-                row[fname] = val
-        for k, v in raw.items():
-            if k not in row:
-                row[k] = v
-        return row
-
-    def append(self, item: dict[str, Any]) -> None:  # type: ignore[override]
-        super().append(self._normalize_row(item))
-
-    def add(self, **kwargs: Any) -> dict[str, Any]:
-        """Add a new line item row using keyword arguments."""
-        row = self._normalize_row(kwargs)
-        super().append(row)
-        return row
-
-    def total(self, field: str = "amount") -> Any:
-        """Sum values of a field across all line items."""
-        tot: Any = 0
-        for row in self:
-            val = row.get(field)
-            if val is not None:
-                tot += val
-        return tot
-
 
 _TAB_MARKER = "__erp_tab_part__"
 
@@ -567,17 +459,16 @@ class Entity(metaclass=EntityMeta):
         protected_defaults: dict[str, Any] = {}
         object.__setattr__(self, "_protected_defaults", protected_defaults)
         for name, field in self._meta.fields.items():
-            default = field.default() if callable(field.default) else field.default
-            if name in (self.__field_write_roles__ or {}) or name in (self.__field_read_roles__ or {}):
+            protected = name in (self.__field_write_roles__ or {}) or name in (self.__field_read_roles__ or {})
+            default = field.get_default() if protected or name not in kwargs else None
+            if protected:
                 protected_defaults[name] = field.to_python(default) if default is not None else None
             value = kwargs.pop(name, default)
             if value is not None:
                 value = field.to_python(value)
             self._data[name] = value
         for tp_name, tp in self._meta.table_parts.items():
-            tp_val = kwargs.pop(tp_name, None)
-            raw_rows = list(tp_val) if tp_val is not None else []
-            self._table_data[tp_name] = LineItemsCollection(raw_rows, parent=self, tp_meta=tp)
+            self._table_data[tp_name] = LineItemsCollection(kwargs.pop(tp_name, None), parent=self, tp_meta=tp)
         if kwargs:
             raise TypeError(
                 f"Unexpected arguments for {type(self).__name__}: {list(kwargs)}"
@@ -703,10 +594,8 @@ class Entity(metaclass=EntityMeta):
             if not separator:
                 data.pop(name, None)
             else:
-                field = self._meta.table_parts[part].fields[column]
                 for row in data.get(part, []):
-                    default = field.default() if callable(field.default) else field.default
-                    row[column] = field.to_python(default) if default is not None else None
+                    row.pop(column, None)
         clone = type(self).from_dict(data)
         clone.prepare_copy(db)
         return clone
@@ -841,10 +730,10 @@ class Document(Entity):
         """Очистить все движения этого документа из задействованных регистров."""
         if self._id is None:
             return
-        from .movement import clear_movements, get_all_registers
+        from .movement import clear_movements
 
         doc_type = type(self).__name__
-        for register in get_all_registers():
+        for register in db.registry.registers.values():
             clear_movements(db, register, self._id, doc_type)
 
     def _attach_doc_info(self, movements: list) -> list:

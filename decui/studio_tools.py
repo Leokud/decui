@@ -72,7 +72,7 @@ from decui.studio_project import (
     studio_status_fields,
 )
 from decui.ui.chart import BarChart
-from decui.ui.form import FieldLayout
+from decui.ui.field_layout import FieldLayout
 from decui.ui.report_view import _OptionalDateWidget
 
 ENTITY_SNIPPETS: tuple[tuple[str, str], ...] = (

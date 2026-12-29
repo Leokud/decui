@@ -890,14 +890,11 @@ def test_related_refresh_updates_clean_lines_and_keeps_draft_ref(qapp):
     assert (stored.Rows[0]["product"], stored.Rows[0]["qty"]) == (second.id, 5)
 
 
-def test_dependent_ref_keeps_drafts_and_filters_quick_create(qapp, monkeypatch):
+def test_dependent_ref_keeps_drafts_and_filters_quick_create(qapp, isolated_registry):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QPushButton
 
     from decui import Boolean
-    from decui import registry
-
-    monkeypatch.setattr(registry, "_entity_registry", {})
 
     @catalog
     class Buyer(Catalog):
@@ -1027,11 +1024,9 @@ def test_dependent_ref_keeps_drafts_and_filters_quick_create(qapp, monkeypatch):
     assert stored.buyer == second.id and stored.address is None
 
 
-def test_dependent_ref_preserves_legacy_without_disclosing_names(qapp, monkeypatch):
-    from decui import Boolean, registry
+def test_dependent_ref_preserves_legacy_without_disclosing_names(qapp, isolated_registry):
+    from decui import Boolean
     from decui.accounts import Account, current_account, set_current_account
-
-    monkeypatch.setattr(registry, "_entity_registry", {})
 
     @catalog
     class PrivateBuyer(Catalog):
@@ -1132,10 +1127,7 @@ def test_dependent_ref_preserves_legacy_without_disclosing_names(qapp, monkeypat
     ("cycle", "InvalidChoice.address", "цикл зависимостей"),
     ("table", "InvalidChoice.Rows.address", "только в шапке"),
 ])
-def test_dependent_ref_invalid_metadata(monkeypatch, case, path, message):
-    from decui import registry
-
-    monkeypatch.setattr(registry, "_entity_registry", {})
+def test_dependent_ref_invalid_metadata(isolated_registry, case, path, message):
 
     @catalog
     class First(Catalog):

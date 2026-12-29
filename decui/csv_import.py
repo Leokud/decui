@@ -68,7 +68,7 @@ def _resolve_reference(
     db: Database, field: RefField, text: str,
     labels: dict[tuple[type, str | None], dict[str, list[int]]],
 ) -> int:
-    target = field.resolve_target()
+    target = field.resolve_target(db.registry)
     if text.startswith("название:"):
         text = text.removeprefix("название:").strip()
     else:
@@ -234,7 +234,7 @@ def save_catalog_csv(db: Database, records: list[CatalogCSVRow]) -> None:
                         record = current
                 for name, value in row.values.items():
                     field = record._meta.fields[name]
-                    if isinstance(field, RefField) and db.get(field.resolve_target(), value) is None:
+                    if isinstance(field, RefField) and db.get(field.resolve_target(db.registry), value) is None:
                         raise ValueError(f"«{field.display_name}»: связанная запись больше недоступна.")
                 db.save(record, validate=True)
             except Exception as exc:

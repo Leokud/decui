@@ -5,6 +5,8 @@ from abc import ABC, abstractmethod
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Callable, Generic, Literal, Self, TypedDict, TypeVar, overload
 
+from .references import Reference
+
 if TYPE_CHECKING:
     from .entity import Entity
 
@@ -53,6 +55,10 @@ class Field(Generic[T], ABC):
         self.indexed = indexed
         self.unique = unique
         self.visible = visible
+
+    def get_default(self) -> T | None:
+        """Evaluate the default factory only when the caller needs a default."""
+        return self.default() if callable(self.default) else self.default
 
     def __set_name__(self, owner: type, name: str) -> None:
         self.name = name
@@ -477,7 +483,7 @@ class ChoiceField(Field[str]):
         return errors
 
 
-class RefField(Field[int]):
+class RefField(Field[int], Reference):
     field_type: type = int
     target: type | str
     representation_field: str | None = None
@@ -521,12 +527,6 @@ class RefField(Field[int]):
         self.create_from = create_from
         self.basis_fields = dict(basis_fields or {})
         self.basis_tables = dict(basis_tables or {})
-
-    def resolve_target(self) -> type:
-        if isinstance(self.target, str):
-            from .registry import get_entity
-            return get_entity(self.target)
-        return self.target
 
     def to_python(self, value: Any) -> int | None:
         if value is None or value == "":

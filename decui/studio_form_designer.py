@@ -48,7 +48,7 @@ from decui.studio_project import (
     parse_choice_options,
 )
 from decui.ui.editors import create_editor, get_editor_value
-from decui.ui.form import FieldLayout
+from decui.ui.field_layout import FieldLayout
 from decui.ui.python_editor import PythonEditor
 
 FORM_SNIPPETS: tuple[tuple[str, str], ...] = (

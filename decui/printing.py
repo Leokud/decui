@@ -43,7 +43,7 @@ class PrintForm:
             if value is None:
                 return "—"
             if isinstance(field, RefField) and isinstance(value, int):
-                target = field.resolve_target()
+                target = field.resolve_target(db.registry)
                 key = (target, value)
                 if key not in reference_cache:
                     reference_cache[key] = db.get(target, value)

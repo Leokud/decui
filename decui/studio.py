@@ -152,7 +152,7 @@ from decui.studio_tools import (
     set_editable_choice_value,
 )
 from decui.ui.editors import create_editor, get_editor_value
-from decui.ui.form import FieldLayout
+from decui.ui.field_layout import FieldLayout
 from decui.ui.python_editor import EditorDiagnostic, PythonEditor
 from decui.ui.theme import studio_stylesheet
 
@@ -425,6 +425,20 @@ def _field_summary(item: StudioField) -> str:
     if not item.visible:
         parts.append("скрытое")
     return ", ".join(parts)
+
+
+class _ObjectPage(QScrollArea):
+    """Reveal the entire code editor when navigating to a command or diagnostic."""
+
+    def ensureWidgetVisible(self, child: QWidget, /, xmargin: int = 50, ymargin: int = 50) -> None:
+        super().ensureWidgetVisible(child, xmargin, ymargin)
+        # Qt scrolls text inputs to their caret, which can leave most of the editor hidden.
+        viewport = self.viewport()
+        if isinstance(child, PythonEditor) and viewport.isAncestorOf(child) and child.height() <= viewport.height():
+            top = child.mapTo(viewport, child.rect().topLeft()).y()
+            offset = min(top, 0) + max(0, top + child.height() - viewport.height())
+            bar = self.verticalScrollBar()
+            bar.setValue(bar.value() + offset)
 
 
 class StudioWindow(QMainWindow):
@@ -832,7 +846,7 @@ class StudioWindow(QMainWindow):
         splitter.addWidget(right_container)
         splitter.setSizes([270, 820])
 
-        page = QScrollArea()
+        page = _ObjectPage()
         page.setWidgetResizable(True)
         self.tabs.addTab(page, "Объект")
         content = QWidget()
@@ -1026,6 +1040,7 @@ class StudioWindow(QMainWindow):
         row.addStretch()
         editor.addLayout(row)
         fields_hint = QLabel("Двойной щелчок — изменить поле (перетащите № строки для порядка)")
+        fields_hint.setWordWrap(True)
         fields_hint.setProperty("muted", True)
         editor.addWidget(fields_hint)
 
@@ -1043,6 +1058,7 @@ class StudioWindow(QMainWindow):
         self.code.textChanged.connect(self._mark_dirty)
         code_header = QHBoxLayout()
         code_hint = QLabel("Ctrl+Space — подсказки · Ctrl+Q — справка · Ctrl+F — поиск")
+        code_hint.setWordWrap(True)
         code_hint.setProperty("muted", True)
         code_header.addWidget(code_hint, 1)
         snippet_btn = QPushButton("Шаблон кода ▾")
